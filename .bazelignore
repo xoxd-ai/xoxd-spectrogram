@@ -1,0 +1,5 @@
+node_modules
+bazel-bin
+bazel-out
+bazel-testlogs
+bazel-xoxd_spectrogram

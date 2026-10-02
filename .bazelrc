@@ -1,0 +1,6 @@
+common --registry=https://raw.githubusercontent.com/xoxd-ai/bazel-registry/ad382deb7c7b00749145c4fe554db794c052e4b1
+common --registry=https://raw.githubusercontent.com/tinyland-inc/bazel-registry/bdb645c7e615bb4742a49b94487d3a3e4e8e043f
+common --registry=https://bcr.bazel.build
+common --credential_helper=raw.githubusercontent.com=%workspace%/scripts/bazel/github-credential-helper.py
+common --credential_helper=api.github.com=%workspace%/scripts/bazel/github-credential-helper.py
+common --credential_helper=codeload.github.com=%workspace%/scripts/bazel/github-credential-helper.py

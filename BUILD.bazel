@@ -1,0 +1,136 @@
+# xoxd_spectrogram (TIN-5108). Bazel only.
+#
+#   bazelisk build @xoxd_spectrogram//:pkg     the npm_package the deck links as @xoxd/spectrogram
+#   bazelisk test  @xoxd_spectrogram//:test    core DSP against committed Ruby JSON, palettes, worker
+#   bazelisk build @xoxd_spectrogram//:typecheck   svelte-check over src/ and test/ (build-time)
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library", "js_run_binary")
+load("@aspect_rules_js//npm:defs.bzl", "npm_link_package", "npm_package")
+load("@xoxd_spectrogram_npm//:defs.bzl", "npm_link_all_packages")
+load("@xoxd_spectrogram_npm//:vitest/package_json.bzl", vitest_bin = "bin")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "MODULE.bazel",
+    "package.json",
+    "NOTICE",
+    "scripts/ruby-fixtures.rb",
+])
+
+# The committed Ruby output the deck's //:spectrogram_fixtures_check regenerates and compares.
+filegroup(
+    name = "ruby_fixtures",
+    srcs = glob(["test/fixtures/**"]),
+)
+
+npm_link_all_packages(name = "node_modules")
+
+# Registry packages, Bazel-only ingestion (the glorious.build pairing: bazel_dep +
+# npm_link_package, no npm specifier). Peers of @xoxd/spectrogram: the deck links its own.
+npm_link_package(
+    name = "node_modules/@tummycrypt/tinyland-composables",
+    src = "@tummycrypt_tinyland_composables//:pkg",
+)
+
+npm_link_package(
+    name = "node_modules/@tummycrypt/tinyland-color-utils",
+    src = "@tummycrypt_tinyland_color_utils//:pkg",
+)
+
+SRCS = glob(
+    ["src/**"],
+    exclude = ["src/**/*.test.ts"],
+)
+
+js_binary(
+    name = "build_dist",
+    data = [":node_modules"],
+    entry_point = "scripts/bazel/build-dist.mjs",
+)
+
+js_run_binary(
+    name = "dist",
+    srcs = SRCS + [
+        "package.json",
+        "svelte.config.js",
+        "tsconfig.json",
+        ":node_modules",
+        ":node_modules/@tummycrypt/tinyland-composables",
+    ],
+    args = ["dist"],
+    out_dirs = ["dist"],
+    tool = ":build_dist",
+)
+
+js_library(
+    name = "spectrogram",
+    srcs = [":dist"],
+)
+
+npm_package(
+    name = "pkg",
+    srcs = [
+        "NOTICE",
+        "package.json",
+        ":spectrogram",
+    ],
+    package = "@xoxd/spectrogram",
+    version = "0.1.0",
+)
+
+vitest_bin.vitest_test(
+    name = "test",
+    args = [
+        "run",
+        "--reporter=verbose",
+        "--config",
+        "$(rootpath vitest.config.ts)",
+    ],
+    data = [
+        "BUILD.bazel",
+        "MODULE.bazel",
+        "package.json",
+        "tsconfig.json",
+        "vitest.config.ts",
+        ":node_modules",
+        ":node_modules/@tummycrypt/tinyland-color-utils",
+        ":theme_tokens",
+    ] + SRCS + glob(["test/**"]),
+    env = {"XOXD_THEME_PALETTE": "$(rootpath :theme_tokens)"},
+)
+
+# xoxd_theme's typed palette, read as text by test/palette.test.ts.
+genrule(
+    name = "theme_tokens",
+    srcs = ["@xoxd_theme//:sources"],
+    outs = ["theme-palette.ts.txt"],
+    cmd = "for f in $(SRCS); do case $$f in */theme/palette.ts) cp $$f $@;; esac; done; test -s $@",
+)
+
+js_binary(
+    name = "svelte_check",
+    data = [":node_modules"],
+    entry_point = "scripts/bazel/run-svelte-check.mjs",
+)
+
+# Build-time check (the tinyland-composables pattern): building //... type-checks src and test.
+js_run_binary(
+    name = "typecheck",
+    srcs = [
+        "package.json",
+        "svelte.config.js",
+        "tsconfig.json",
+        "vitest.config.ts",
+        ":node_modules",
+        ":node_modules/@tummycrypt/tinyland-color-utils",
+        ":node_modules/@tummycrypt/tinyland-composables",
+    ] + SRCS + glob(["test/**"]),
+    # Add --fail-on-warnings once the first component lands (until then svelte-check
+    # warns that there are no .svelte inputs).
+    args = [
+        "--tsconfig",
+        "./tsconfig.json",
+    ],
+    stdout = "typecheck.log",
+    tool = ":svelte_check",
+)
