@@ -597,7 +597,10 @@
 			<g class="xoxd-mel-ticks">
 				{#each ticks(axis, cfg) as tick (tick.label)}
 					<line x1={tick.x} y1={plotBottom} x2={tick.x} y2={plotBottom + 8} />
-					<text x={tick.x} y={plotBottom + 34} text-anchor="middle">{tick.label}</text>
+					<!-- A label within 40 units of the right edge ends at its tick, so "8000" is not clipped. -->
+					<text x={tick.x} y={plotBottom + 34} text-anchor={tick.x > VIEW.width - VIEW.right - 40 ? 'end' : 'middle'}
+						>{tick.label}</text
+					>
 				{/each}
 				<text class="xoxd-mel-title" x={(VIEW.left + VIEW.width - VIEW.right) / 2} y={plotBottom + 70} text-anchor="middle"
 					>{axis === 'mel'

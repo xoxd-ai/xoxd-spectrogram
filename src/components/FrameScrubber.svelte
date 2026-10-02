@@ -493,7 +493,7 @@
 				{/each}
 				<text class="fs-label" x="8" y={PLOT.top + 22}>0 dB</text>
 				<text class="fs-label" x="8" y={yFor(PEAK_THRESHOLD_DB, dbLow, 0) + 8}>{fmtDb(PEAK_THRESHOLD_DB)}</text>
-				<text class="fs-label" x="8" y={PLOT.bottom}>{fmtDb(dbLow)} dB</text>
+				<text class="fs-label" x="8" y={PLOT.bottom}>{fmtDb(dbLow)}</text>
 				{#each khzTicks as hz (hz)}
 					<text class="fs-tick" x={xFor(hz / binHz, binCount(cfg))} y={PLOT.bottom + 22} text-anchor="middle">{fmtKhz(hz)}</text>
 				{/each}

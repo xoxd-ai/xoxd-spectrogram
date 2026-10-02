@@ -667,6 +667,8 @@
 		font-size: 0.875em;
 	}
 	.targets caption {
+		/* Skeleton styles a table caption as text-xs (about 12 px): keep it at projector size. */
+		font-size: 1em;
 		text-align: left;
 		caption-side: top;
 	}

@@ -640,6 +640,7 @@
 
 <style>
 	.xoxd-r2t {
+		container-type: inline-size;
 		font-size: 24px;
 		line-height: 1.25;
 		color: var(--color-surface-950-50, currentColor);
@@ -688,10 +689,14 @@
 	dl {
 		margin: 4px 0;
 	}
+	/* Stacked (term above value): a quarter-width column cannot hold "start_sample" beside its value. */
 	dl {
 		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
-		gap: 2px 12px;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0;
+	}
+	dd + dt {
+		margin-top: 6px;
 	}
 	dt {
 		font-family: var(--type-mono, ui-monospace, monospace);

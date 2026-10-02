@@ -524,7 +524,9 @@ registerProcessor('${CAPTURE_PROCESSOR}', XoxdSpectrogramCapture);
 	// useWorker registers an $effect, so the client is created during initialisation, once.
 	const dsp: DspEngine | null = untrack(() =>
 		resolvedMode === 'live' && source?.kind !== 'analyser'
-			? createDspClient({ compute, onError: (error) => fail(error.message) })
+			? // A worker failure is recovered (the engine reruns the request on the main thread and the
+				// status line says "main"), so it is reported to onError, not shown as a stage alert.
+				createDspClient({ compute, onError: (error) => onError?.(`DSP worker: ${error.message}; using the main thread`) })
 			: null,
 	);
 
