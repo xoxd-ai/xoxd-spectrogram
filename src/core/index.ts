@@ -15,3 +15,4 @@ export * from './resample.js';
 export * from './payload.js';
 export * from './palette.js';
 export * from './wav.js';
+export * from './demo.js';

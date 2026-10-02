@@ -25,6 +25,11 @@
       "default": "./dist/worker/index.js"
     },
     "./worker/dsp.worker.js": "./dist/worker/dsp.worker.js",
+    "./components/*.svelte": {
+      "types": "./dist/components/*.svelte.d.ts",
+      "svelte": "./dist/components/*.svelte",
+      "default": "./dist/components/*.svelte"
+    },
     "./package.json": "./package.json"
   },
   "files": [

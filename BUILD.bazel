@@ -125,11 +125,10 @@ js_run_binary(
         ":node_modules/@tummycrypt/tinyland-color-utils",
         ":node_modules/@tummycrypt/tinyland-composables",
     ] + SRCS + glob(["test/**"]),
-    # Add --fail-on-warnings once the first component lands (until then svelte-check
-    # warns that there are no .svelte inputs).
     args = [
         "--tsconfig",
         "./tsconfig.json",
+        "--fail-on-warnings",
     ],
     stdout = "typecheck.log",
     tool = ":svelte_check",
