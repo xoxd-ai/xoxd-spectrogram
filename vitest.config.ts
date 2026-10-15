@@ -8,8 +8,5 @@ export default defineConfig({
 		include: ['test/**/*.test.ts'],
 		environment: 'node',
 		passWithNoTests: false,
-		// tinyland-color-utils 0.2.3 ships ESM with extensionless relative imports
-		// (dist/utils/color/index.js → './parser'), which Node cannot load; let Vite resolve it.
-		server: { deps: { inline: ['@tummycrypt/tinyland-color-utils'] } },
 	},
 });
