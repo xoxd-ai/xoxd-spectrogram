@@ -21,4 +21,7 @@ RecordToTensor) land next; see the design doc, section 5.
     ruby packages/xoxd_spectrogram/scripts/ruby-fixtures.rb --check   # from the deck root
 
 `test/fixtures/ruby/*.json` are written by `scripts/ruby-fixtures.rb` from the
-deck's Ruby at full precision. Do not hand-edit them.
+deck's Ruby at full precision. Do not hand-edit them. `--check` compares every
+value and each signal source's `source_code_sha256` (Ripper tokens, comments and
+blank lines removed); the raw `source_sha256` is recorded for provenance only, so a
+comment-only edit to `LiveLab::Signal` does not stale the fixtures.
