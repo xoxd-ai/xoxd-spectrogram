@@ -1,10 +1,17 @@
 {
   "name": "@xoxd/spectrogram",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Svelte 5 spectrogram and ML-demo components with a DSP core held to LiveLab::Signal (xoxd_spectrogram Bazel module)",
   "type": "module",
   "packageManager": "pnpm@10.13.1",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xoxd-ai/xoxd-spectrogram.git"
+  },
   "svelte": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "sideEffects": [
@@ -38,20 +45,27 @@
   ],
   "peerDependencies": {
     "@skeletonlabs/skeleton-svelte": "5.0.1",
-    "@tummycrypt/tinyland-color-utils": "0.2.3",
-    "@tummycrypt/tinyland-composables": "0.2.4",
     "fft.js": "4.0.4",
-    "svelte": "^5.57.1"
+    "svelte": "5.57.2"
   },
   "devDependencies": {
     "@skeletonlabs/skeleton-svelte": "5.0.1",
-    "@sveltejs/package": "3.0.0",
+    "@sveltejs/package": "^3.0.1",
     "@types/node": "^22.20.4",
-    "esbuild": "0.28.1",
+    "esbuild": "^0.28.1",
     "fft.js": "4.0.4",
-    "svelte": "5.57.1",
+    "svelte": "5.57.2",
     "svelte-check": "4.7.6",
-    "typescript": "6.0.3",
-    "vitest": "4.1.10"
+    "typescript": "7.0.2",
+    "vite": "8.3.3",
+    "vitest": "5.0.3"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "svelte-check@4.7.6": "patches/svelte-check@4.7.6.patch"
+    },
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
   }
 }

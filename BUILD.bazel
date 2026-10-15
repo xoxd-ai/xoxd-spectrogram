@@ -1,9 +1,11 @@
-# xoxd_spectrogram (TIN-5108). Bazel only.
+# xoxd_spectrogram (TIN-5108). Bazel only (RU6).
 #
-#   bazelisk build @xoxd_spectrogram//:pkg     the npm_package the deck links as @xoxd/spectrogram
-#   bazelisk test  @xoxd_spectrogram//:test    core DSP against committed Ruby JSON, palettes, worker
-#   bazelisk build @xoxd_spectrogram//:typecheck   svelte-check over src/ and test/ (build-time)
-load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library", "js_run_binary")
+#   bazelisk build @xoxd_spectrogram//:pkg        the npm_package a consumer links as @xoxd/spectrogram
+#   bazelisk test  @xoxd_spectrogram//:test       core DSP against committed Ruby JSON, palettes, worker
+#   bazelisk test  @xoxd_spectrogram//:typecheck  svelte-check --tsgo (TypeScript 7.0.2) over src/ and
+#                                                 test/, plus a seeded-error canary that proves the gate
+load("@aspect_bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_run_binary", "js_test")
 load("@aspect_rules_js//npm:defs.bzl", "npm_link_package", "npm_package")
 load("@xoxd_spectrogram_npm//:defs.bzl", "npm_link_all_packages")
 load("@xoxd_spectrogram_npm//:vitest/package_json.bzl", vitest_bin = "bin")
@@ -25,8 +27,9 @@ filegroup(
 
 npm_link_all_packages(name = "node_modules")
 
-# Registry packages, Bazel-only ingestion (the glorious.build pairing: bazel_dep +
-# npm_link_package, no npm specifier). Peers of @xoxd/spectrogram: the deck links its own.
+# Registry packages, Bazel-only ingestion (bazel_dep + npm_link_package, no npm specifier).
+# Neither is imported by src/ at runtime: color-utils checks the palettes in test/, and
+# composables is the documented useWorker contract (src/worker/client.svelte.ts).
 npm_link_package(
     name = "node_modules/@tummycrypt/tinyland-composables",
     src = "@tummycrypt_tinyland_composables//:pkg",
@@ -55,15 +58,17 @@ js_run_binary(
         "svelte.config.js",
         "tsconfig.json",
         ":node_modules",
-        ":node_modules/@tummycrypt/tinyland-composables",
     ],
     args = ["dist"],
     out_dirs = ["dist"],
     tool = ":build_dist",
 )
 
-js_library(
-    name = "spectrogram",
+# A plain filegroup: //:pkg carries no npm store links of its own, so a consumer never
+# gets a relative symlink into this module's external repo (missing from runfiles under
+# Bazel 8+). svelte, fft.js and skeleton-svelte are peers the consumer links.
+filegroup(
+    name = "dist_files",
     srcs = [":dist"],
 )
 
@@ -72,10 +77,10 @@ npm_package(
     srcs = [
         "NOTICE",
         "package.json",
-        ":spectrogram",
+        ":dist_files",
     ],
     package = "@xoxd/spectrogram",
-    version = "0.1.0",
+    version = "1.0.0",
 )
 
 vitest_bin.vitest_test(
@@ -107,29 +112,59 @@ genrule(
     cmd = "for f in $(SRCS); do case $$f in */theme/palette.ts) cp $$f $@;; esac; done; test -s $@",
 )
 
-js_binary(
-    name = "svelte_check",
-    data = [":node_modules"],
-    entry_point = "scripts/bazel/run-svelte-check.mjs",
-)
-
-# Build-time check (the tinyland-composables pattern): building //... type-checks src and test.
-js_run_binary(
-    name = "typecheck",
+# RU13: svelte-check runs in its TypeScript 7 native mode (--tsgo), so TypeScript 7.0.2
+# checks every .svelte and .ts file tsconfig.json includes. --tsgo writes its emit
+# directory, so the runner checks a writable scratch copy of this declared tree.
+copy_to_directory(
+    name = "check_workspace",
     srcs = [
         "package.json",
         "svelte.config.js",
         "tsconfig.json",
         "vitest.config.ts",
-        ":node_modules",
-        ":node_modules/@tummycrypt/tinyland-color-utils",
-        ":node_modules/@tummycrypt/tinyland-composables",
     ] + SRCS + glob(["test/**"]),
+    hardlink = "off",
+    root_paths = ["."],
+)
+
+TYPECHECK_DATA = [
+    ":check_workspace",
+    ":node_modules",
+    ":node_modules/@tummycrypt/tinyland-color-utils",
+    ":node_modules/@tummycrypt/tinyland-composables",
+]
+
+js_test(
+    name = "svelte_check_test",
     args = [
-        "--tsconfig",
-        "./tsconfig.json",
+        "--workspace",
+        "$(rootpath :check_workspace)",
         "--fail-on-warnings",
     ],
-    stdout = "typecheck.log",
-    tool = ":svelte_check",
+    data = TYPECHECK_DATA,
+    entry_point = "scripts/bazel/run-svelte-check.mjs",
+    timeout = "moderate",
+)
+
+# Seeded-error canary for the gate above: a .ts and a .svelte type error are written into
+# the scratch copy and the test fails unless svelte-check --tsgo reports both. Under --tsgo
+# a tsconfig that checks nothing reports 0 errors (sveltejs/language-tools#3136).
+js_test(
+    name = "svelte_check_canary_test",
+    args = [
+        "--workspace",
+        "$(rootpath :check_workspace)",
+        "--canary",
+    ],
+    data = TYPECHECK_DATA,
+    entry_point = "scripts/bazel/run-svelte-check.mjs",
+    timeout = "moderate",
+)
+
+test_suite(
+    name = "typecheck",
+    tests = [
+        ":svelte_check_canary_test",
+        ":svelte_check_test",
+    ],
 )

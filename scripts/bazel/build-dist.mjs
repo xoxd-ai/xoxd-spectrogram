@@ -42,5 +42,8 @@ await esbuild.build({
 	platform: 'browser',
 	target: 'es2022',
 	legalComments: 'inline',
+	// Bazel stages inputs as symlinks into the execroot; without this the bundle's
+	// source-path comments name ../../execroot/_main/bazel-out/... paths.
+	preserveSymlinks: true,
 	logLevel: 'warning',
 });

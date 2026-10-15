@@ -163,6 +163,15 @@ describe('MelFilterbank: Ruby reference against the browser bank', () => {
 		expect(helpers.maxWeightDelta(helpers.browserBank(SIGNAL_DEFAULT), ruby)).toBeLessThanOrEqual(1e-12);
 	});
 
+	it('the fixture names the same signal sources by raw and by code digest', () => {
+		// source_sha256 is informational; the drift check holds source_code_sha256 (comments ignored).
+		const paths = Object.keys(rubyDefault.source_sha256);
+		expect(paths).toContain('app/services/live_lab/signal.rb');
+		expect(Object.keys(rubyDefault.source_code_sha256)).toEqual(paths);
+		for (const path of paths) expect(rubyDefault.source_code_sha256[path]).toMatch(/^[0-9a-f]{64}$/);
+		expect(rubyDefault.source_code_digest).toContain('ripper-code-v1');
+	});
+
 	it('the research figure shape (6 dp) normalises too, within rounding', () => {
 		const ruby = helpers.normaliseMelReference(researchShape(rubyDefault));
 		expect(helpers.maxWeightDelta(helpers.browserBank(SIGNAL_DEFAULT), ruby)).toBeLessThanOrEqual(5e-7);
@@ -254,7 +263,9 @@ describe('MelFilterbank rendered (svelte/server)', () => {
 		expect(markup).toContain('data-mode="static"');
 		expect(markup).toContain('data-engine="ruby"');
 		expect(count(markup, /<polyline/g)).toBe(40);
-		expect(text(markup)).toContain('Static: measured in Ruby (LiveLab::Signal), 49f848e183d999de');
+		expect(text(markup)).toContain(
+			`Static: measured in Ruby (LiveLab::Signal), ${rubyDefault.source_sha256['app/services/live_lab/signal.rb'].slice(0, 16)}`
+		);
 		expect(text(markup)).toContain('40 triangles over 257 bins');
 		expect(text(markup)).toContain('31.25 Hz per bin');
 		expect(text(markup)).toContain('frequency (Hz), bin = 31.25 Hz');

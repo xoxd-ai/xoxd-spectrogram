@@ -9,29 +9,91 @@
 #   ruby packages/xoxd_spectrogram/scripts/ruby-fixtures.rb [--check]
 #   XORUBY_ROOT=/path/to/xoruby-2026 ruby scripts/ruby-fixtures.rb   # from the module's own repo
 #
-# --check regenerates in memory and exits 1 when a committed file differs.
+# --check regenerates in memory and exits 1 when the committed WAV differs, when a
+# number or other fixture field differs, or when source_code_sha256 differs: a
+# SHA-256 of each signal source's Ripper token stream with comments, =begin
+# blocks, blank lines and trailing whitespace removed (magic comments and
+# __END__ data kept). source_sha256 (raw bytes) stays recorded for provenance
+# but is informational: a comment-only edit to a signal source does not stale
+# the fixtures, any code edit does.
 require "digest"
 require "json"
-
-PACKAGE = File.expand_path("..", __dir__)
-DECK = File.expand_path(ENV.fetch("XORUBY_ROOT", File.join(PACKAGE, "../..")))
-%w[signal signal/pcen signal/mixup signal/recipe].each do |name|
-  require File.join(DECK, "app/services/live_lab/#{name}")
-end
+require "ripper"
 
 module SpectrogramFixtures
-  Signal = LiveLab::Signal
-  Pcen = LiveLab::Signal::Pcen
-  Mixup = LiveLab::Signal::Mixup
+  PACKAGE = File.expand_path("..", __dir__)
+  DECK = File.expand_path(ENV.fetch("XORUBY_ROOT", File.join(PACKAGE, "../..")))
   SCHEMA = "xoxd-spectrogram-ruby-fixture-v1"
   GENERATOR = "packages/xoxd_spectrogram/scripts/ruby-fixtures.rb"
+  CODE_DIGEST = "sha256 of Ripper tokens without comments, blank lines or trailing spaces (ripper-code-v1)"
   OUT = File.join(PACKAGE, "test/fixtures/ruby")
   SOURCES = %w[app/services/live_lab/signal.rb app/services/live_lab/signal/pcen.rb
     app/services/live_lab/signal/mixup.rb app/services/live_lab/signal/recipe.rb].freeze
+  INFORMATIONAL = %w[source_sha256].freeze
+  MAGIC = /\A#.*\b(?:frozen[_-]string[_-]literal|encoding|coding|warn[_-]indent|shareable[_-]constant[_-]value)\s*:/i
+  LINE_END = %i[on_nl on_ignored_nl].freeze
+  DROPPED = %i[on_embdoc_beg on_embdoc on_embdoc_end].freeze
 
-  def self.provenance
+  def self.load_signal!(deck = DECK)
+    %w[signal signal/pcen signal/mixup signal/recipe].each do |name|
+      require File.join(deck, "app/services/live_lab/#{name}")
+    end
+    {Signal: LiveLab::Signal, Pcen: LiveLab::Signal::Pcen, Mixup: LiveLab::Signal::Mixup}.each do |name, value|
+      const_set(name, value) unless const_defined?(name, false)
+    end
+  end
+
+  # Code identity of one Ruby source. Every newline, blank line and comment line
+  # collapses to one :nl; whitespace before a line end is dropped; everything
+  # else (identifiers, literals, operators, inner spacing, indentation) is kept.
+  def self.code_tokens(source)
+    tokens = []
+    Ripper.lex(source).each do |_, type, text, _|
+      next if DROPPED.include?(type)
+      if type == :on_comment
+        tokens << [:magic, text.strip] if text.match?(MAGIC)
+        type = :on_nl if text.end_with?("\n")
+        next unless type == :on_nl
+      end
+      if LINE_END.include?(type)
+        tokens.pop while tokens.last&.first == :on_sp
+        tokens << [:nl] unless tokens.empty? || tokens.last == [:nl]
+      else
+        tokens << [type, text]
+      end
+    end
+    tokens.pop while tokens.last == [:nl] || tokens.last&.first == :on_sp
+    data = source.split(/^__END__\r?\n/, 2)[1] if source.match?(/^__END__$/)
+    data ? tokens + [[:__END__, data]] : tokens
+  end
+
+  def self.code_sha256(source)
+    Digest::SHA256.hexdigest(JSON.generate(code_tokens(source)))
+  end
+
+  def self.provenance(deck = DECK)
+    texts = SOURCES.to_h { |path| [path, File.binread(File.join(deck, path))] }
     {generator: GENERATOR,
-     source_sha256: SOURCES.to_h { |path| [path, Digest::SHA256.hexdigest(File.binread(File.join(DECK, path)))] }}
+     source_sha256: texts.transform_values { |bytes| Digest::SHA256.hexdigest(bytes) },
+     source_code_digest: CODE_DIGEST,
+     source_code_sha256: texts.transform_values { |bytes| code_sha256(bytes.dup.force_encoding(Encoding::UTF_8)) }}
+  end
+
+  # nil when a committed fixture still matches the generated document; otherwise
+  # the reason. Informational fields must be present with the same keys, but their
+  # values may differ (a comment-only edit changes them and nothing else).
+  def self.drift(committed_text, document)
+    committed = JSON.parse(committed_text)
+    generated = JSON.parse(JSON.generate(document))
+    INFORMATIONAL.each do |key|
+      return "#{key} paths differ" unless committed[key].is_a?(Hash) && committed[key].keys == generated[key].keys
+    end
+    strip = ->(doc) { doc.except(*INFORMATIONAL) }
+    return nil if strip.call(committed) == strip.call(generated)
+    keys = (committed.keys | generated.keys) - INFORMATIONAL
+    "differs in #{keys.reject { |key| committed[key] == generated[key] }.join(", ")}"
+  rescue JSON::ParserError => error
+    "unparseable: #{error.message.lines.first&.strip}"
   end
 
   def self.reference
@@ -50,6 +112,7 @@ module SpectrogramFixtures
   end
 
   def self.build
+    load_signal!
     samples, input = reference
     config = Signal::DEFAULT
     power = Signal.power_frames(samples, config)
@@ -126,7 +189,8 @@ module SpectrogramFixtures
       path = File.join(OUT, "#{name}.json")
       text = "#{JSON.generate(document)}\n"
       if check
-        stale << path unless File.exist?(path) && File.read(path) == text
+        reason = File.exist?(path) ? drift(File.read(path), document) : "missing"
+        stale << "#{path} (#{reason})" if reason
       else
         File.write(path, text)
       end
