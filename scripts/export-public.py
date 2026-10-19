@@ -96,7 +96,7 @@ def archive(files: dict[str, bytes], prefix: str) -> bytes:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parent.parent)
-    parser.add_argument("--ref", default="HEAD", help="Committed tree to export (default HEAD)")
+    parser.add_argument("--ref", default="HEAD", help="Committed tree to export: HEAD (local default) or a full 40-hex commit SHA")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--registry-commit", required=True)
     parser.add_argument("--tag", required=True, help="Release tag the manifest records")
@@ -105,22 +105,31 @@ def main() -> None:
         parser.error("--registry-commit must be an immutable commit")
     if not re.fullmatch(r"[A-Za-z0-9._-]+-v[0-9]+\.[0-9]+\.[0-9]+", args.tag):
         parser.error("--tag must be a versioned release tag")
+    # A branch or tag name can move between the plan and the export; only HEAD
+    # (a local working export) or an immutable commit SHA is accepted.
+    if args.ref != "HEAD" and not re.fullmatch(r"[0-9a-f]{40}", args.ref):
+        parser.error("--ref must be HEAD or a full 40-hex commit SHA")
     files = committed_files(args.source, args.ref)
     version = json.loads(files["package.json"])["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         parser.error("Source version must be an immutable semantic version")
-    assert re.search(rf'module\([^)]*version = "{re.escape(version)}"', files["MODULE.bazel"].decode(), re.S), "MODULE.bazel and package.json versions differ"
+    # Explicit checks, not assert: `python -O` would strip an assert.
+    if not re.search(rf'module\([^)]*version = "{re.escape(version)}"', files["MODULE.bazel"].decode(), re.S):
+        parser.error("MODULE.bazel and package.json versions differ")
     if not args.tag.endswith(f"-v{version}"):
         parser.error(f"--tag must end with -v{version}")
     prefix = f"{MODULE}-{version}"
     data = archive(files, prefix)
     # Verify determinism and the exact staged content before writing bytes.
-    assert data == archive(files, prefix), f"Non-deterministic archive: {MODULE}"
+    if data != archive(files, prefix):
+        raise SystemExit(f"Non-deterministic archive: {MODULE}")
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-        assert [member.name for member in tar.getmembers()] == [f"{prefix}/{name}" for name in sorted(files)]
-        assert all(member.isfile() for member in tar.getmembers())
-        for member in tar.getmembers():
-            assert tar.extractfile(member).read() == files[member.name[len(prefix) + 1:]]
+        members = tar.getmembers()
+        if [member.name for member in members] != [f"{prefix}/{name}" for name in sorted(files)]:
+            raise SystemExit("Staged archive member list differs from the committed tree")
+        for member in members:
+            if not member.isfile() or tar.extractfile(member).read() != files[member.name[len(prefix) + 1:]]:
+                raise SystemExit(f"Staged archive entry differs from the committed tree: {member.name}")
     args.output.mkdir(parents=True, exist_ok=True)
     asset = f"{prefix}.tar.gz"
     (args.output / asset).write_bytes(data)
