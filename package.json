@@ -1,8 +1,9 @@
 {
   "name": "@xoxd/spectrogram",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
-  "description": "Svelte 5 spectrogram and ML-demo components with a DSP core held to LiveLab::Signal (xoxd_spectrogram Bazel module)",
+  "description": "Svelte 5 spectrogram and ML-demo components with a TypeScript DSP core (xoxd_spectrogram Bazel module)",
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.13.1",
   "engines": {

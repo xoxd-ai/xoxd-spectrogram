@@ -13,6 +13,7 @@ load("@xoxd_spectrogram_npm//:vitest/package_json.bzl", vitest_bin = "bin")
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
+    "LICENSE",
     "MODULE.bazel",
     "package.json",
     "NOTICE",
@@ -75,12 +76,13 @@ filegroup(
 npm_package(
     name = "pkg",
     srcs = [
+        "LICENSE",
         "NOTICE",
         "package.json",
         ":dist_files",
     ],
     package = "@xoxd/spectrogram",
-    version = "1.0.0",
+    version = "1.0.1",
 )
 
 vitest_bin.vitest_test(

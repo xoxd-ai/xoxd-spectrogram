@@ -1,12 +1,9 @@
 xoxd-spectrogram
 
-Svelte 5 components and a TypeScript DSP core for the XORuby 2026 signal and ML
-demos. The core is a second implementation of LiveLab::Signal (the deck's
-app/services/live_lab/signal.rb, signal/pcen.rb, signal/mixup.rb); Ruby is the
-measured reference and test/fixtures/ruby/*.json are its committed output.
-
-Private module, consumed through Bazel only, like xoxd_theme. The licence follows
-xoxd_theme's; the publication home (xoxd-ai/xoxd-spectrogram) awaits operator
-ratification (design doc section 7).
+Copyright (c) 2026 Jess Sullivan. Code is available under the MIT License
+(LICENSE), as for xoxd_theme. The DSP core is a second implementation of the
+LiveLab::Signal Ruby signal path (Hann window, STFT, mel filterbank, PCEN,
+mixup); test/fixtures/ruby/*.json are that reference implementation's
+committed output, and the Ruby sources themselves are not distributed here.
 
 Bundled into dist/worker/dsp.worker.js: fft.js 4.0.4 (Fedor Indutny, MIT).

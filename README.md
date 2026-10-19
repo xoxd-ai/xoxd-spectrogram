@@ -1,7 +1,9 @@
 # xoxd_spectrogram
 
-Bazel module `xoxd_spectrogram` 1.0.0, package name `@xoxd/spectrogram`. Design:
-`docs/design/xoxd-spectrogram.md` in the XORuby deck (WF3, TIN-5108).
+Bazel module `xoxd_spectrogram` 1.0.1, package name `@xoxd/spectrogram`, MIT
+licensed (LICENSE, NOTICE). Version 1.0.1 is also a narrow public export: the
+registry carries an immutable release archive with an integrity checksum, and
+this source repository's history stays private.
 
 - `@xoxd/spectrogram/core`: Svelte-free DSP core mirroring `LiveLab::Signal`
   (periodic Hann 400 → 512-point FFT, hop 160, 16 kHz, 40 unit-sum HTK mels,
@@ -16,10 +18,11 @@ Bazel module `xoxd_spectrogram` 1.0.0, package name `@xoxd/spectrogram`. Design:
 
 ## Install (Bazel only)
 
-The module is distributed only through `xoxd-ai/bazel-registry` (RU6); there is
-no npm release. In the consumer's `MODULE.bazel` and `BUILD.bazel`:
+The module is distributed only through `xoxd-ai/bazel-registry`; there is no
+npm release and, from 1.0.1, no credential is needed to fetch it or its
+in-house dependencies. In the consumer's `MODULE.bazel` and `BUILD.bazel`:
 
-    bazel_dep(name = "xoxd_spectrogram", version = "1.0.0")
+    bazel_dep(name = "xoxd_spectrogram", version = "1.0.1")
 
     npm_link_package(name = "node_modules/@xoxd/spectrogram", src = "@xoxd_spectrogram//:pkg")
 

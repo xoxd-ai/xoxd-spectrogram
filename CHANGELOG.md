@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.1 (2026-10-19)
+
+Public carrier release; the code, exports and Bazel targets are unchanged from 1.0.0.
+
+- MIT `LICENSE` (as for `xoxd_theme`), shipped in `//:pkg` next to `NOTICE`.
+- The registry source becomes a public, normalized release archive on
+  `xoxd-ai/bazel-registry` (`scripts/export-public.py`), so consumers fetch this
+  module anonymously. Its in-house dependencies (`xoxd_theme` 0.1.1,
+  `tummycrypt_tinyland_composables` 1.0.0, `tummycrypt_tinyland_color_utils` 1.0.0)
+  are already anonymous, so a consumer can drop any GitHub credential helper it
+  carried for this module.
+
+### Migration
+
+1. `MODULE.bazel`: `bazel_dep(name = "xoxd_spectrogram", version = "1.0.1")`, re-pin
+   the registry commit that carries it and refresh `MODULE.bazel.lock`.
+2. Remove `--credential_helper` lines that existed only for `xoxd_spectrogram` or
+   `xoxd_theme` 0.1.0.
+
 ## 1.0.0 (2026-10-15)
 
 Major release for the estate RU1 stack (RU10). The public API (exports, components,
