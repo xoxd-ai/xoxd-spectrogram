@@ -1,7 +1,9 @@
 /**
  * Svelte-free visualizer renderers (1.1.0): a raw WebGL2 ring driven by spectral flux and
- * PCEN bands, with a Canvas2D fallback, behind one SpectrumRenderer seam. Re-exported by
- * `@xoxd/spectrogram/core` (and so by `@xoxd/spectrogram`).
+ * PCEN bands, with a Canvas2D fallback, behind one SpectrumRenderer seam. Its own subpath,
+ * `@xoxd/spectrogram/render`, and deliberately not re-exported by `/core` or the root: a
+ * host that statically imports the root (for `createDspClient`) and dynamic-imports this
+ * entry gets the renderer code in its own lazy chunk instead of in the root's chunk.
  */
 export * from './types.js';
 export { BandFeatures, MAX_BANDS, bandEdges, type FeatureOptions } from './features.js';

@@ -2,8 +2,9 @@
 
 ## 1.1.0 (2026-10-20)
 
-Minor, non-breaking: visualizer renderers on the existing Svelte-free entry
-(roachbait.band RB-065, TIN-6740). Nothing existing changes shape or behaviour.
+Minor, non-breaking: visualizer renderers on a new Svelte-free subpath,
+`@xoxd/spectrogram/render` (roachbait.band RB-065, TIN-6740). Nothing existing changes
+shape or behaviour; `/core`, `/worker` and the root export exactly what 1.0.1 did.
 
 ### Added
 
@@ -21,15 +22,21 @@ Minor, non-breaking: visualizer renderers on the existing Svelte-free entry
   `FrameBudget`, `bandEdges`, `MAX_BANDS`, `paletteTable`, `rendererBackingSize`, the
   ring's GLSL ES 3.00 sources and `RING_UNIFORMS`.
 - The `SpectrumRenderer`, `RingRendererOptions`, `RendererStats` and `MotionQuery` types.
-- All of the above are exported from `@xoxd/spectrogram/core` and so from
-  `@xoxd/spectrogram`. Tests use a headless WebGL2 recorder (`test/render/gl-mock.ts`).
+- All of the above are exported from `@xoxd/spectrogram/render` only. Neither `/core`
+  nor the root re-exports them, so a host that imports the root statically (for
+  `createDspClient`) and `import()`s `/render` gets the renderer in its own lazy chunk.
+  Tests use a headless WebGL2 recorder (`test/render/gl-mock.ts`).
+- `destroy()` releases the WebGL2 context, and a construction failure in
+  `createWebGL2RingRenderer` releases the context it took before returning null.
 
 ### Migration
 
 1. `MODULE.bazel`: `bazel_dep(name = "xoxd_spectrogram", version = "1.1.0")`, re-pin
    `xoxd-ai/bazel-registry` to a commit carrying 1.1.0, then refresh `MODULE.bazel.lock`.
-2. No code change is required. To adopt the ring, pass `createSpectrumRenderer` (or
-   `createWebGL2RingRenderer`, keeping your own fallback) where you create a renderer.
+2. No code change is required. To adopt the ring, import from
+   `@xoxd/spectrogram/render` and pass `createSpectrumRenderer` (or
+   `createWebGL2RingRenderer` after `webgl2Supported()`, keeping your own fallback)
+   where you create a renderer.
 
 ## 1.0.1 (2026-10-19)
 

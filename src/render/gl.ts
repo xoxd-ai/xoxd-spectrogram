@@ -91,3 +91,12 @@ export function deleteRingResources(gl: WebGL2RenderingContext, resources: RingR
 	gl.deleteVertexArray(resources.vao);
 	gl.deleteTexture(resources.palette);
 }
+
+/** Drop the context now rather than waiting for GC (no-op where the extension is absent). */
+export function releaseContext(gl: WebGL2RenderingContext): void {
+	try {
+		(gl.getExtension('WEBGL_lose_context') as WEBGL_lose_context | null)?.loseContext();
+	} catch {
+		// Nothing to release.
+	}
+}

@@ -5,7 +5,7 @@
  * probe fails the host's canvas is still free for Canvas2D.
  */
 import { Canvas2DRingRenderer, type RingCanvas2D } from './canvas2d.js';
-import { GL_ATTRIBUTES, linkRingProgram } from './gl.js';
+import { GL_ATTRIBUTES, linkRingProgram, releaseContext } from './gl.js';
 import type { RingRendererOptions, SpectrumRenderer } from './types.js';
 import { WebGL2RingRenderer } from './webgl2.js';
 
@@ -40,7 +40,7 @@ export function webgl2Supported(createCanvas: () => ContextSource | null = probe
 		if (gl) {
 			gl.deleteProgram(linkRingProgram(gl));
 			ok = !gl.isContextLost();
-			(gl.getExtension('WEBGL_lose_context') as WEBGL_lose_context | null)?.loseContext();
+			releaseContext(gl);
 		}
 	} catch {
 		ok = false;
@@ -49,13 +49,20 @@ export function webgl2Supported(createCanvas: () => ContextSource | null = probe
 	return ok;
 }
 
-/** WebGL2 only: null where WebGL2 is unsupported, so a host can keep its own default renderer. */
+/**
+ * WebGL2 only: null where WebGL2 is unsupported, so a host can keep its own default renderer.
+ * Call `webgl2Supported()` first: once `getContext('webgl2')` has succeeded on `canvas`, a
+ * later construction failure (returned as null, with the context released) leaves that
+ * canvas unable to give a 2D context, so the host's fallback needs a fresh canvas or a
+ * non-canvas fallback.
+ */
 export function createWebGL2RingRenderer(canvas: ContextSource, options: RingRendererOptions): SpectrumRenderer | null {
 	const gl = canvas.getContext('webgl2', GL_ATTRIBUTES) as WebGL2RenderingContext | null;
 	if (!gl) return null;
 	try {
 		return new WebGL2RingRenderer(gl, options);
 	} catch {
+		releaseContext(gl);
 		return null;
 	}
 }

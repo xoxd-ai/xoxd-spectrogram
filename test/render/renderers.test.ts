@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as core from '../../src/core/index.js';
+import * as render from '../../src/render/index.js';
 import { Canvas2DRingRenderer, type RingCanvas2D } from '../../src/render/canvas2d.js';
 import {
 	createCanvas2DRingRenderer,
@@ -161,6 +162,12 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 		expect(gl.named('deleteProgram')).toHaveLength(1);
 		expect(gl.named('deleteTexture')).toHaveLength(1);
 		expect(canvas.listeners.get('webglcontextlost')!.size).toBe(0);
+		expect(canvas.listeners.get('webglcontextrestored')!.size).toBe(0);
+		// The context itself is released, after the GL objects, so remounts do not pile up.
+		expect(gl.named('loseContext')).toHaveLength(1);
+		expect(gl.calls.findIndex((call) => call.name === 'loseContext')).toBeGreaterThan(
+			gl.calls.findIndex((call) => call.name === 'deleteTexture'),
+		);
 		gl.reset();
 		renderer.pushFrame(new Float64Array(8));
 		renderer.draw();
@@ -174,8 +181,11 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 		gl.failCompile = true;
 		expect(() => new WebGL2RingRenderer(asGL(gl), { bins: 4, reducedMotion: false })).toThrow(/compile/);
 		const other = new FakeCanvas();
-		(other.getContext('webgl2') as FakeGL).failLink = true;
+		const otherGl = other.getContext('webgl2') as FakeGL;
+		otherGl.failLink = true;
 		expect(createWebGL2RingRenderer(other as unknown as ContextSource, { bins: 4, reducedMotion: false })).toBeNull();
+		// The half-built context is released rather than left live on the host canvas.
+		expect(otherGl.named('loseContext')).toHaveLength(1);
 	});
 });
 
@@ -264,15 +274,26 @@ describe('renderer selection (1.1.0)', () => {
 		expect(webgl2Supported()).toBe(false);
 	});
 
-	it('rides the existing public entries: @xoxd/spectrogram/core and @xoxd/spectrogram', () => {
-		const entry = core as Record<string, unknown>;
+	it('ships on its own @xoxd/spectrogram/render subpath, not through /core or the root', () => {
+		const entry = render as Record<string, unknown>;
 		expect(typeof entry.createWebGL2RingRenderer).toBe('function');
 		expect(typeof entry.createSpectrumRenderer).toBe('function');
 		expect(typeof entry.webgl2Supported).toBe('function');
 		expect(entry.RENDER_API_VERSION).toBe(1);
-		// The root entry imports .svelte files (no Svelte plugin under this vitest), so its
-		// re-export of the core is checked as text.
+		// A host that imports the root statically and this entry dynamically must get the
+		// renderer in its own lazy chunk, so neither /core nor the root may re-export it.
+		const coreEntry = core as Record<string, unknown>;
+		expect(coreEntry.createWebGL2RingRenderer).toBeUndefined();
+		expect(coreEntry.RENDER_API_VERSION).toBeUndefined();
+		// The root entry imports .svelte files (no Svelte plugin under this vitest), so it is
+		// checked as text.
 		const index = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
 		expect(index).toMatch(/^export \* from '\.\/core\/index\.js';$/m);
+		expect(index).not.toMatch(/\.\/render\//);
+		const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+		expect(pkg.exports['./render']).toEqual({
+			types: './dist/render/index.d.ts',
+			default: './dist/render/index.js',
+		});
 	});
 });

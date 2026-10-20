@@ -6,9 +6,10 @@ Bazel module `xoxd_spectrogram` 1.1.0, package name `@xoxd/spectrogram`. Design:
 - `@xoxd/spectrogram/core`: Svelte-free DSP core mirroring `LiveLab::Signal`
   (periodic Hann 400 → 512-point FFT, hop 160, 16 kHz, 40 unit-sum HTK mels,
   1e-10 floor, no centre padding; librosa-default PCEN; mixup and SplitMix64).
-- Visualizer renderers (1.1.0, also in `@xoxd/spectrogram/core`): a raw WebGL2 `ring`
-  driven by spectral flux and PCEN bands, with a Canvas2D fallback, behind one
-  `SpectrumRenderer` seam. See "Renderers" below.
+- `@xoxd/spectrogram/render` (1.1.0): Svelte-free visualizer renderers, a raw WebGL2
+  `ring` driven by spectral flux and PCEN bands, with a Canvas2D fallback, behind one
+  `SpectrumRenderer` seam. Its own subpath, not re-exported by `/core` or the root, so
+  a host can `import()` it into a lazy chunk. See "Renderers" below.
 - `@xoxd/spectrogram/worker`: the pure message handler and `DspEngine`
   (worker when healthy, the same handler on the main thread otherwise).
 - `@xoxd/spectrogram`: the above plus `createDspClient` (a plain worker
@@ -34,7 +35,8 @@ Peers the consumer provides from its own lockfile, pinned exactly:
 
 ## Renderers (1.1.0)
 
-    import { createSpectrumRenderer, webgl2Supported } from '@xoxd/spectrogram/core';
+    import { createSpectrumRenderer, webgl2Supported } from '@xoxd/spectrogram/render';
+    // or lazily: const { createSpectrumRenderer } = await import('@xoxd/spectrogram/render');
 
     const renderer = createSpectrumRenderer(canvas, { bins: cfg.nMels, palette: 'xoxd' });
     renderer.resize(cssWidth, cssHeight, devicePixelRatio);
@@ -47,7 +49,13 @@ Peers the consumer provides from its own lockfile, pinned exactly:
   with `failIfMajorPerformanceCaveat`, then a compile and link of the ring program), so
   a refused or broken WebGL2 leaves the host's canvas free for the Canvas2D ring.
   `createWebGL2RingRenderer` returns null instead of falling back, for hosts that keep
-  their own default renderer. `RENDER_API_VERSION` (1) is there for capability checks.
+  their own default renderer. Probe with `webgl2Supported()` before calling it: once the
+  host canvas has given a WebGL2 context, a construction failure (null, with the context
+  released) leaves that canvas unable to give a 2D one, so the host's fallback needs a
+  fresh canvas or a non-canvas fallback. `RENDER_API_VERSION` (1) is there for
+  capability checks.
+- `destroy()` deletes the GL objects and releases the context (`WEBGL_lose_context`), so
+  remounts do not pile up live contexts; bring a fresh canvas to a new renderer.
 - `BandFeatures` folds each frame into ring bands (at most `MAX_BANDS`, 64), a
   half-wave rectified spectral flux and slow-falling peaks, each normalised against a
   decaying running ceiling. All buffers are allocated once; a frame allocates nothing.

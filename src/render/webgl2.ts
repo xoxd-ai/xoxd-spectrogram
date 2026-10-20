@@ -9,7 +9,7 @@
 import { FrameBudget } from './budget.js';
 import { backingSize, defaultNow, motionQuery, paletteTable } from './common.js';
 import { BandFeatures } from './features.js';
-import { createRingResources, deleteRingResources, type RingResources } from './gl.js';
+import { createRingResources, deleteRingResources, releaseContext, type RingResources } from './gl.js';
 import type { MotionQuery, RendererStats, RingRendererOptions, SpectrumRenderer } from './types.js';
 
 /** The canvas surface the renderer listens on (HTMLCanvasElement or OffscreenCanvas). */
@@ -175,5 +175,9 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 		this.#motion.removeEventListener?.('change', this.#onMotion);
 		if (this.#resources && !this.#gl.isContextLost()) deleteRingResources(this.#gl, this.#resources);
 		this.#resources = null;
+		// Release the context itself (the restore listener is already gone), so a host that
+		// remounts does not pile up live contexts against the browser's cap. The canvas is
+		// spent for WebGL2 after this; a remount should bring a fresh canvas.
+		releaseContext(this.#gl);
 	}
 }
