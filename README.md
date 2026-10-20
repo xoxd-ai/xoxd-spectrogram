@@ -1,6 +1,6 @@
 # xoxd_spectrogram
 
-Bazel module `xoxd_spectrogram` 1.0.0, package name `@xoxd/spectrogram`. Design:
+Bazel module `xoxd_spectrogram` 1.0.1, package name `@xoxd/spectrogram`. Design:
 `docs/design/xoxd-spectrogram.md` in the XORuby deck (WF3, TIN-5108).
 
 - `@xoxd/spectrogram/core`: Svelte-free DSP core mirroring `LiveLab::Signal`
@@ -17,9 +17,11 @@ Bazel module `xoxd_spectrogram` 1.0.0, package name `@xoxd/spectrogram`. Design:
 ## Install (Bazel only)
 
 The module is distributed only through `xoxd-ai/bazel-registry` (RU6); there is
-no npm release. In the consumer's `MODULE.bazel` and `BUILD.bazel`:
+no npm release. From 1.0.1 its source is a public, versioned release asset of that
+registry, so a consumer needs no GitHub credential helper to fetch it. In the
+consumer's `MODULE.bazel` and `BUILD.bazel`:
 
-    bazel_dep(name = "xoxd_spectrogram", version = "1.0.0")
+    bazel_dep(name = "xoxd_spectrogram", version = "1.0.1")
 
     npm_link_package(name = "node_modules/@xoxd/spectrogram", src = "@xoxd_spectrogram//:pkg")
 
@@ -49,3 +51,12 @@ deck's Ruby at full precision. Do not hand-edit them. `--check` compares every
 value and each signal source's `source_code_sha256` (Ripper tokens, comments and
 blank lines removed); the raw `source_sha256` is recorded for provenance only, so a
 comment-only edit to `LiveLab::Signal` does not stale the fixtures.
+
+## Public release asset
+
+`scripts/export-public.py --output DIR --registry-commit SHA --tag TAG` writes the
+deterministic, narrowed `xoxd_spectrogram-<version>.tar.gz` (plus `manifest.json` and
+`SHA256SUMS`) from the committed tree at `HEAD`. It leaves out the root-only
+`.bazelrc`, `MODULE.bazel.lock`, the GitHub credential helper and itself. The
+registry's `Public frontend release` workflow runs it at the plan's pinned commit,
+verifies the bytes against the committed plan and publishes the release.

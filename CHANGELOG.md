@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.1 (2026-10-19)
+
+Public release asset (operator ruling 4, 2026-10-19). No API or behaviour change.
+
+- Published as a narrowed public release asset of `xoxd-ai/bazel-registry`
+  (`xoxd-spectrogram-public-v1.0.1`), following the `xoxd_theme` 0.1.1 pattern. The
+  source repository stays private.
+- Adds `LICENSE` (MIT, as `xoxd_theme`) and `scripts/export-public.py`, the
+  deterministic exporter the registry release workflow runs.
+
+### Migration
+
+1. `MODULE.bazel`: `bazel_dep(name = "xoxd_spectrogram", version = "1.0.1")` and
+   re-pin `xoxd-ai/bazel-registry` to a commit carrying 1.0.1, then refresh
+   `MODULE.bazel.lock`.
+2. Drop any GitHub credential helper kept only to fetch this module.
+
 ## 1.0.0 (2026-10-15)
 
 Major release for the estate RU1 stack (RU10). The public API (exports, components,

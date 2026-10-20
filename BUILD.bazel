@@ -80,7 +80,7 @@ npm_package(
         ":dist_files",
     ],
     package = "@xoxd/spectrogram",
-    version = "1.0.0",
+    version = "1.0.1",
 )
 
 vitest_bin.vitest_test(
