@@ -9,7 +9,7 @@ const bazelDep = (module: string, name: string) =>
 describe('version', () => {
 	it('MODULE.bazel is the only version site: package.json and BUILD npm_package agree with it', () => {
 		const version = read('MODULE.bazel').match(/module\([^)]*version = "([^"]+)"/s)?.[1];
-		expect(version).toBe('1.0.1');
+		expect(version).toBe('1.1.0');
 		expect(JSON.parse(read('package.json')).version).toBe(version);
 		expect(read('BUILD.bazel')).toMatch(new RegExp(`npm_package\\([^)]*version = "${version}"`, 's'));
 	});

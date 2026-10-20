@@ -1,0 +1,278 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import * as core from '../../src/core/index.js';
+import { Canvas2DRingRenderer, type RingCanvas2D } from '../../src/render/canvas2d.js';
+import {
+	createCanvas2DRingRenderer,
+	createSpectrumRenderer,
+	createWebGL2RingRenderer,
+	webgl2Supported,
+	type ContextSource,
+} from '../../src/render/create.js';
+import { MAX_BANDS } from '../../src/render/features.js';
+import { RING_FRAGMENT_SHADER, RING_UNIFORMS, RING_VERTEX_SHADER } from '../../src/render/shaders.js';
+import { WebGL2RingRenderer } from '../../src/render/webgl2.js';
+import { FakeCanvas, FakeContext2D, FakeGL, FakeMotion } from './gl-mock.js';
+
+const asGL = (gl: FakeGL) => gl as unknown as WebGL2RenderingContext;
+
+function setup(options: { bins?: number; reducedMotion?: boolean | FakeMotion; now?: () => number } = {}) {
+	const canvas = new FakeCanvas();
+	const gl = canvas.getContext('webgl2') as FakeGL;
+	const renderer = new WebGL2RingRenderer(asGL(gl), {
+		bins: options.bins ?? 8,
+		reducedMotion: options.reducedMotion ?? false,
+		now: options.now,
+	});
+	return { canvas, gl, renderer };
+}
+
+describe('ring shaders (1.1.0)', () => {
+	it('are GLSL ES 3.00 and declare exactly the uniforms the plumbing looks up', () => {
+		expect(RING_VERTEX_SHADER.startsWith('#version 300 es\n')).toBe(true);
+		expect(RING_FRAGMENT_SHADER.startsWith('#version 300 es\n')).toBe(true);
+		expect(RING_VERTEX_SHADER).toContain('gl_VertexID');
+		const declared = [...RING_FRAGMENT_SHADER.matchAll(/^uniform \w+ (\w+)/gm)].map((match) => match[1]);
+		expect(declared.sort()).toEqual([...RING_UNIFORMS].sort());
+		expect(RING_FRAGMENT_SHADER).toContain(`#define MAX_BANDS ${MAX_BANDS}`);
+		// smoothstep(e0, e1, x) is undefined for e0 >= e1 in GLSL; every edge pair here rises.
+		for (const match of RING_FRAGMENT_SHADER.matchAll(/smoothstep\(([^,]+),/g))
+			expect(match[1].trim().startsWith('-')).toBe(false);
+	});
+});
+
+describe('WebGL2 ring renderer (1.1.0)', () => {
+	it('compiles, links and looks every uniform up once, at construction', () => {
+		const { gl } = setup();
+		const sources = [...gl.sources.values()];
+		expect(sources).toEqual([RING_VERTEX_SHADER, RING_FRAGMENT_SHADER]);
+		expect(gl.named('getUniformLocation').map((call) => call.args[1])).toEqual([...RING_UNIFORMS]);
+		expect(gl.named('texImage2D')[0].args.slice(3, 5)).toEqual([256, 1]);
+		expect(gl.named('uniform1i').map((call) => call.args)).toEqual([
+			[{ uniform: 'u_palette' }, 0],
+			[{ uniform: 'u_count' }, 8],
+		]);
+	});
+
+	it('draws one full-screen triangle per frame from preallocated arrays, with no lookups', () => {
+		const { gl, renderer } = setup();
+		renderer.resize(200, 100, 1);
+		gl.reset();
+		const frame = new Float64Array(8).fill(0.4);
+		const uploads: unknown[] = [];
+		for (let index = 0; index < 20; index += 1) {
+			renderer.pushFrame(frame);
+			renderer.draw();
+			for (const call of gl.named('uniform1fv')) uploads.push(call.args[1]);
+			gl.reset();
+		}
+		expect(renderer.stats.draws).toBe(21);
+		expect(new Set(uploads)).toEqual(new Set([renderer.features.levels, renderer.features.peaks]));
+		renderer.pushFrame(frame);
+		renderer.draw();
+		expect(gl.named('drawArrays').map((call) => call.args)).toEqual([[asGL(gl).TRIANGLES, 0, 3]]);
+		expect(gl.named('getUniformLocation')).toEqual([]);
+		expect(gl.named('createShader')).toEqual([]);
+		expect(gl.named('uniform2f')[0].args.slice(1)).toEqual([200, 100]);
+	});
+
+	it('skips idle draws: nothing new, nothing sent', () => {
+		const { gl, renderer } = setup();
+		renderer.draw();
+		gl.reset();
+		renderer.draw();
+		renderer.draw();
+		expect(gl.calls).toEqual([]);
+	});
+
+	it('is DPR-aware: backing store and viewport follow the ratio, capped at maxDpr', () => {
+		const { canvas, gl, renderer } = setup();
+		renderer.resize(150, 40, 2);
+		expect([canvas.width, canvas.height]).toEqual([300, 80]);
+		expect(gl.named('viewport').at(-1)!.args).toEqual([0, 0, 300, 80]);
+		renderer.resize(150, 40, 4);
+		expect([canvas.width, canvas.height]).toEqual([300, 80]);
+	});
+
+	it('recovers from context loss: no GL while lost, resources rebuilt on restore', () => {
+		const { gl, renderer } = setup();
+		renderer.resize(100, 100, 1);
+		const { prevented } = gl.loseContext();
+		expect(prevented).toBe(true);
+		expect(renderer.stats.lost).toBe(true);
+		gl.reset();
+		renderer.pushFrame(new Float64Array(8).fill(1));
+		renderer.draw();
+		expect(gl.named('drawArrays')).toEqual([]);
+		gl.restoreContext();
+		expect(renderer.stats.lost).toBe(false);
+		expect(gl.named('createProgram')).toHaveLength(1);
+		expect(gl.named('getUniformLocation')).toHaveLength(RING_UNIFORMS.length);
+		expect(gl.named('viewport').at(-1)!.args).toEqual([0, 0, 100, 100]);
+		expect(gl.named('drawArrays')).toHaveLength(1);
+	});
+
+	it('reduced motion paints one static frame and ignores frames until motion is allowed', () => {
+		const motion = new FakeMotion(true);
+		const { gl, renderer } = setup({ reducedMotion: motion });
+		renderer.resize(100, 100, 1);
+		expect(renderer.stats.staticFrame).toBe(true);
+		const resting = [...renderer.features.levels];
+		gl.reset();
+		for (let index = 0; index < 30; index += 1) {
+			renderer.pushFrame(new Float64Array(8).fill(Math.random() * 3));
+			renderer.draw();
+		}
+		expect(gl.named('drawArrays')).toEqual([]);
+		expect([...renderer.features.levels]).toEqual(resting);
+		motion.set(false);
+		expect(renderer.stats.staticFrame).toBe(false);
+		renderer.pushFrame(new Float64Array(8).fill(1));
+		renderer.draw();
+		expect(gl.named('drawArrays').length).toBeGreaterThanOrEqual(1);
+		motion.set(true);
+		expect(renderer.features.levels[0]).toBeCloseTo(resting[0]);
+		renderer.destroy();
+		expect(motion.listeners.size).toBe(0);
+	});
+
+	it('steps its backing store down when draws overrun the frame-time budget', () => {
+		let clock = 0;
+		const { canvas, renderer } = setup({ now: () => (clock += 6) });
+		renderer.resize(400, 200, 1);
+		const frame = new Float64Array(8).fill(0.5);
+		for (let index = 0; index < 40; index += 1) {
+			renderer.pushFrame(frame);
+			renderer.draw();
+		}
+		expect(renderer.stats.scale).toBe(0.75);
+		expect([canvas.width, canvas.height]).toEqual([300, 150]);
+	});
+
+	it('clear() returns to silence and repaints at once; destroy() frees GL and unhooks', () => {
+		const { canvas, gl, renderer } = setup();
+		renderer.resize(10, 10, 1);
+		renderer.pushFrame(new Float64Array(8).fill(1));
+		gl.reset();
+		renderer.clear();
+		expect(renderer.features.energy).toBe(0);
+		expect(gl.named('drawArrays')).toHaveLength(1);
+		renderer.destroy();
+		expect(gl.named('deleteProgram')).toHaveLength(1);
+		expect(gl.named('deleteTexture')).toHaveLength(1);
+		expect(canvas.listeners.get('webglcontextlost')!.size).toBe(0);
+		gl.reset();
+		renderer.pushFrame(new Float64Array(8));
+		renderer.draw();
+		renderer.resize(20, 20, 1);
+		expect(gl.calls).toEqual([]);
+	});
+
+	it('a scripted compile failure throws from the constructor (the factory turns it into null)', () => {
+		const canvas = new FakeCanvas();
+		const gl = canvas.getContext('webgl2') as FakeGL;
+		gl.failCompile = true;
+		expect(() => new WebGL2RingRenderer(asGL(gl), { bins: 4, reducedMotion: false })).toThrow(/compile/);
+		const other = new FakeCanvas();
+		(other.getContext('webgl2') as FakeGL).failLink = true;
+		expect(createWebGL2RingRenderer(other as unknown as ContextSource, { bins: 4, reducedMotion: false })).toBeNull();
+	});
+});
+
+describe('Canvas2D ring renderer (1.1.0)', () => {
+	const make = (reducedMotion = false) => {
+		const ctx = new FakeContext2D({ width: 100, height: 50 });
+		const renderer = new Canvas2DRingRenderer(ctx as unknown as RingCanvas2D, {
+			bins: 4,
+			palette: 'grayscale',
+			reducedMotion,
+		});
+		return { ctx, renderer };
+	};
+
+	it('fills the background and strokes two mirrored rings (peaks, then levels)', () => {
+		const { ctx, renderer } = make();
+		renderer.resize(100, 50, 1);
+		expect(ctx.ops[0]).toBe('fill rgb(12 12 12) 0,0 100x50');
+		expect(ctx.ops.filter((op) => op === 'begin')).toHaveLength(2);
+		expect(ctx.ops.filter((op) => op.startsWith('stroke'))).toHaveLength(2);
+		// 4 bands mirrored: 1 move + 3 lines + 4 mirrored lines per ring.
+		const firstRing = ctx.ops.slice(1, ctx.ops.indexOf('close'));
+		expect(firstRing.filter((op) => op.startsWith('line'))).toHaveLength(7);
+		// The bottom point sits straight below the centre (low bands at the bottom).
+		expect(firstRing[1]).toBe('move 50.0,35.0');
+	});
+
+	it('paints only when something changed, and only once under reduced motion', () => {
+		const { ctx, renderer } = make(true);
+		renderer.resize(100, 50, 2);
+		expect([ctx.canvas.width, ctx.canvas.height]).toEqual([200, 100]);
+		ctx.ops.length = 0;
+		renderer.pushFrame([1, 1, 1, 1]);
+		renderer.draw();
+		expect(ctx.ops).toEqual([]);
+		expect(renderer.stats).toMatchObject({ kind: 'canvas2d', staticFrame: true, lost: false });
+	});
+});
+
+describe('renderer selection (1.1.0)', () => {
+	it('prefers WebGL2 when supported and leaves the canvas free for Canvas2D when not', () => {
+		const glCanvas = new FakeCanvas();
+		const webgl = createSpectrumRenderer(glCanvas as unknown as ContextSource, {
+			bins: 4,
+			reducedMotion: false,
+			supported: () => true,
+		});
+		expect(webgl?.kind).toBe('webgl2');
+
+		const plain = new FakeCanvas();
+		plain.ctx2d = new FakeContext2D(plain);
+		const fallback = createSpectrumRenderer(plain as unknown as ContextSource, {
+			bins: 4,
+			reducedMotion: false,
+			supported: () => false,
+		});
+		expect(fallback?.kind).toBe('canvas2d');
+		expect(plain.contexts).toEqual(['2d']);
+
+		const forced = new FakeCanvas();
+		forced.ctx2d = new FakeContext2D(forced);
+		expect(
+			createSpectrumRenderer(forced as unknown as ContextSource, {
+				bins: 4,
+				prefer: 'canvas2d',
+				reducedMotion: false,
+				supported: () => true,
+			})?.kind,
+		).toBe('canvas2d');
+		expect(createCanvas2DRingRenderer(new FakeCanvas() as unknown as ContextSource, { bins: 4 })).toBeNull();
+	});
+
+	it('webgl2Supported probes a throwaway canvas: compile and link, then release it', () => {
+		const probe = new FakeCanvas();
+		expect(webgl2Supported(() => probe as unknown as ContextSource)).toBe(true);
+		expect(probe.gl!.named('linkProgram')).toHaveLength(1);
+		expect(probe.gl!.named('loseContext')).toHaveLength(1);
+		const none = new FakeCanvas();
+		none.webgl2 = false;
+		expect(webgl2Supported(() => none as unknown as ContextSource)).toBe(false);
+		const broken = new FakeCanvas();
+		(broken.getContext('webgl2') as FakeGL).failCompile = true;
+		expect(webgl2Supported(() => broken as unknown as ContextSource)).toBe(false);
+		expect(webgl2Supported(() => null)).toBe(false);
+		// Node has neither document nor OffscreenCanvas.
+		expect(webgl2Supported()).toBe(false);
+	});
+
+	it('rides the existing public entries: @xoxd/spectrogram/core and @xoxd/spectrogram', () => {
+		const entry = core as Record<string, unknown>;
+		expect(typeof entry.createWebGL2RingRenderer).toBe('function');
+		expect(typeof entry.createSpectrumRenderer).toBe('function');
+		expect(typeof entry.webgl2Supported).toBe('function');
+		expect(entry.RENDER_API_VERSION).toBe(1);
+		// The root entry imports .svelte files (no Svelte plugin under this vitest), so its
+		// re-export of the core is checked as text.
+		const index = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
+		expect(index).toMatch(/^export \* from '\.\/core\/index\.js';$/m);
+	});
+});

@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.1.0 (2026-10-20)
+
+Minor, non-breaking: visualizer renderers on the existing Svelte-free entry
+(roachbait.band RB-065, TIN-6740). Nothing existing changes shape or behaviour.
+
+### Added
+
+- `WebGL2RingRenderer`: raw WebGL2 (no scene graph) mirrored band ring driven by
+  spectral flux and PCEN bands. One program, one empty vertex array (a full-screen
+  triangle from `gl_VertexID`), one 256x1 palette texture; per draw two preallocated
+  `Float32Array` uploads, three scalars and one draw call. DPR-aware, context-loss
+  recovery, a reduced-motion static frame, and a frame-time budget that steps the
+  backing store down (1, 0.75, 0.5).
+- `Canvas2DRingRenderer`: the same ring on Canvas2D, the fallback where WebGL2 is
+  absent or refused.
+- `createSpectrumRenderer`, `createWebGL2RingRenderer`, `createCanvas2DRingRenderer`,
+  `webgl2Supported` (a memoised probe on a throwaway canvas) and `RENDER_API_VERSION`.
+- `BandFeatures` (bands, spectral flux, held peaks; allocation-free per frame),
+  `FrameBudget`, `bandEdges`, `MAX_BANDS`, `paletteTable`, `rendererBackingSize`, the
+  ring's GLSL ES 3.00 sources and `RING_UNIFORMS`.
+- The `SpectrumRenderer`, `RingRendererOptions`, `RendererStats` and `MotionQuery` types.
+- All of the above are exported from `@xoxd/spectrogram/core` and so from
+  `@xoxd/spectrogram`. Tests use a headless WebGL2 recorder (`test/render/gl-mock.ts`).
+
+### Migration
+
+1. `MODULE.bazel`: `bazel_dep(name = "xoxd_spectrogram", version = "1.1.0")`, re-pin
+   `xoxd-ai/bazel-registry` to a commit carrying 1.1.0, then refresh `MODULE.bazel.lock`.
+2. No code change is required. To adopt the ring, pass `createSpectrumRenderer` (or
+   `createWebGL2RingRenderer`, keeping your own fallback) where you create a renderer.
+
 ## 1.0.1 (2026-10-19)
 
 Public release asset (operator ruling 4, 2026-10-19). No API or behaviour change.

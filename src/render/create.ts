@@ -1,0 +1,89 @@
+/**
+ * Renderer selection (1.1.0). A canvas can hold only one context type, so WebGL2 is
+ * probed on a throwaway canvas (context creation with the ring's attributes, then a
+ * compile and link of the ring program) before the host's canvas is touched. Where the
+ * probe fails the host's canvas is still free for Canvas2D.
+ */
+import { Canvas2DRingRenderer, type RingCanvas2D } from './canvas2d.js';
+import { GL_ATTRIBUTES, linkRingProgram } from './gl.js';
+import type { RingRendererOptions, SpectrumRenderer } from './types.js';
+import { WebGL2RingRenderer } from './webgl2.js';
+
+/** Bumped when the render seam changes shape; consumers may capability-check it. */
+export const RENDER_API_VERSION = 1;
+
+/** Anything `getContext` can be asked of: HTMLCanvasElement, OffscreenCanvas or a test fake. */
+export interface ContextSource {
+	getContext(type: 'webgl2', attributes?: WebGLContextAttributes): unknown;
+	getContext(type: '2d', attributes?: CanvasRenderingContext2DSettings): unknown;
+}
+
+function probeCanvas(): ContextSource | null {
+	if (typeof document !== 'undefined' && typeof document.createElement === 'function')
+		return document.createElement('canvas');
+	if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(1, 1) as unknown as ContextSource;
+	return null;
+}
+
+let probed: boolean | null = null;
+
+/**
+ * True when this browser gives a hardware WebGL2 context that compiles the ring program.
+ * Memoised for the page; the probe context is released at once.
+ */
+export function webgl2Supported(createCanvas: () => ContextSource | null = probeCanvas): boolean {
+	if (probed !== null && createCanvas === probeCanvas) return probed;
+	let ok = false;
+	try {
+		const canvas = createCanvas();
+		const gl = canvas?.getContext('webgl2', GL_ATTRIBUTES) as WebGL2RenderingContext | null | undefined;
+		if (gl) {
+			gl.deleteProgram(linkRingProgram(gl));
+			ok = !gl.isContextLost();
+			(gl.getExtension('WEBGL_lose_context') as WEBGL_lose_context | null)?.loseContext();
+		}
+	} catch {
+		ok = false;
+	}
+	if (createCanvas === probeCanvas) probed = ok;
+	return ok;
+}
+
+/** WebGL2 only: null where WebGL2 is unsupported, so a host can keep its own default renderer. */
+export function createWebGL2RingRenderer(canvas: ContextSource, options: RingRendererOptions): SpectrumRenderer | null {
+	const gl = canvas.getContext('webgl2', GL_ATTRIBUTES) as WebGL2RenderingContext | null;
+	if (!gl) return null;
+	try {
+		return new WebGL2RingRenderer(gl, options);
+	} catch {
+		return null;
+	}
+}
+
+export function createCanvas2DRingRenderer(
+	canvas: ContextSource,
+	options: RingRendererOptions,
+): SpectrumRenderer | null {
+	const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) as RingCanvas2D | null;
+	return ctx ? new Canvas2DRingRenderer(ctx, options) : null;
+}
+
+export interface CreateRendererOptions extends RingRendererOptions {
+	/** 'canvas2d' skips WebGL2 entirely (default 'webgl2'). */
+	prefer?: 'webgl2' | 'canvas2d';
+	/** Override the WebGL2 probe (tests, or a host that already knows). */
+	supported?: () => boolean;
+}
+
+/**
+ * WebGL2 where it is supported, Canvas2D otherwise; null only when the canvas gives
+ * neither context.
+ */
+export function createSpectrumRenderer(canvas: ContextSource, options: CreateRendererOptions): SpectrumRenderer | null {
+	const { prefer = 'webgl2', supported = () => webgl2Supported(), ...ring } = options;
+	if (prefer === 'webgl2' && supported()) {
+		const renderer = createWebGL2RingRenderer(canvas, ring);
+		if (renderer) return renderer;
+	}
+	return createCanvas2DRingRenderer(canvas, ring);
+}

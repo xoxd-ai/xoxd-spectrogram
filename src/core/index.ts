@@ -16,3 +16,6 @@ export * from './payload.js';
 export * from './palette.js';
 export * from './wav.js';
 export * from './demo.js';
+// 1.1.0: the Svelte-free visualizer renderers (WebGL2 ring, Canvas2D fallback) ride the
+// existing Svelte-free entry, so `@xoxd/spectrogram/core` stays the one import a host needs.
+export * from '../render/index.js';
