@@ -15,16 +15,20 @@ shape or behaviour; `/core`, `/worker` and the root export exactly what 1.0.1 di
   `Float32Array` uploads, three scalars and one draw call. DPR-aware, context-loss
   recovery (`stats.failed` when a rebuild after restore fails), a viewport that follows
   the drawing buffer the browser gave, a reduced-motion static frame, and a frame-time
-  budget that steps the backing store down (1, 0.75, 0.5). A frame's cost for the
-  budget is the larger of its paint's CPU time and how late the next animation frame
-  came, since GPU work runs after `draw()` returns; "late" is measured against the
-  8th-fastest of the last 120 frame intervals, so one draw that starts late does not
-  become the refresh, and a lasting rate change (a 30 fps power-saving cap, a 120 to
-  60 Hz drop) is learnt as the new refresh about 120 frames in, when the budget resets
-  to full size. A scale step resizes at the start of a draw, before it paints. `draw()`
-  is called on every animation frame while animating (see the seam's JSDoc), and
-  `draw(time)` takes the optional `requestAnimationFrame` timestamp, from which frame
-  intervals are then measured.
+  budget that steps the backing store down (1, 0.75, 0.5). A scale step resizes at the
+  start of a draw, before it paints. `draw()` is called on every animation frame while
+  animating (see the seam's JSDoc); the recommended loop is
+  `requestAnimationFrame((t) => renderer.draw(t))`.
+  - With the rAF timestamp (`draw(time)`), a frame's cost is the larger of its paint's
+    CPU time and how late the next timestamp came, since GPU work runs after `draw()`
+    returns. "Late" is measured against the 8th-fastest of the last 120 frame
+    intervals, after a 30-interval warm-up and once 30 more are remembered, and an
+    interval over 4 times that estimate is a gap (a throttled or hidden tab), not
+    lateness. A lasting rate change (a 30 fps power-saving cap, a 120 to 60 Hz drop) is
+    learnt as the new refresh about 120 frames in; if the store stepped down on the way,
+    the budget then resets to full size, at most once per 120 frames.
+  - Without it (`draw()`), the cost is the paint's CPU time alone: a draw that starts
+    late is never read as a late frame, and a GPU-bound device is not detected.
 - `Canvas2DRingRenderer`: the same ring on Canvas2D, the fallback where WebGL2 is
   absent or refused.
 - `createSpectrumRenderer`, `createWebGL2RingRenderer`, `createCanvas2DRingRenderer`

@@ -17,6 +17,15 @@ import { FakeCanvas, FakeContext2D, FakeGL, FakeMotion } from './gl-mock.js';
 
 const asGL = (gl: FakeGL) => gl as unknown as WebGL2RenderingContext;
 
+/** A seeded uniform [0, 1) source, so the jitter patterns are the same on every run. */
+function lcg(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+		return state / 2 ** 32;
+	};
+}
+
 function setup(options: { bins?: number; reducedMotion?: boolean | FakeMotion; now?: () => number } = {}) {
 	const canvas = new FakeCanvas();
 	const gl = canvas.getContext('webgl2') as FakeGL;
@@ -164,9 +173,10 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 		expect([canvas.width, canvas.height]).toEqual([300, 150]);
 	});
 
-	it('feeds the budget frame intervals, so GPU-bound (late) frames step it down with no CPU cost', () => {
+	it('with rAF timestamps, feeds the budget frame intervals, so GPU-bound (late) frames step it down with no CPU cost', () => {
 		// The clock only moves between frames: every paint costs 0 ms of CPU, as a real
 		// WebGL2 submission nearly does, and only the frame interval can show the GPU.
+		// draw(time) gets the rAF timestamp (here the clock): lateness needs it.
 		const clock = { t: 0 };
 		const { canvas, gl, renderer } = setup({ now: () => clock.t });
 		renderer.resize(400, 200, 1);
@@ -177,7 +187,7 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 				renderer.pushFrame(frame);
 				gl.reset();
 				const before = renderer.stats.scale;
-				renderer.draw();
+				renderer.draw(clock.t);
 				if (renderer.stats.scale !== before) {
 					// The step resizes before it paints: the frame on screen is never the cleared buffer.
 					const order = gl.calls.map((call) => call.name);
@@ -216,7 +226,7 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 		for (let index = 0; index < 200; index += 1) {
 			clock.t += 33.4;
 			renderer.pushFrame(new Float64Array(8).fill(0.5));
-			renderer.draw();
+			renderer.draw(clock.t);
 		}
 		expect(renderer.stats.scale).toBe(1);
 	});
@@ -243,7 +253,7 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 				clock.t += interval;
 				paintStart = -1;
 				renderer.pushFrame(frame);
-				renderer.draw();
+				renderer.draw(clock.t);
 			}
 		};
 		run(600, 16.67);
@@ -260,7 +270,8 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 	it('one late-starting draw does not become the refresh: 60 Hz with a 7 ms-late draw every 2 s holds scale 1', () => {
 		// No rAF timestamp: the clock is read at draw start, which runs 7 ms after its vsync
 		// once every 120 frames. That frame's interval is 23.67 ms and the next one 9.67 ms;
-		// the 9.67 ms interval must not stand as the refresh and make on-time frames late.
+		// neither may make on-time frames read as late (with no timestamp, lateness is not
+		// measured at all).
 		const clock = { t: 0 };
 		const { renderer } = setup({ now: () => clock.t });
 		renderer.resize(400, 200, 1);
@@ -269,6 +280,142 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 			clock.t = index * (1000 / 60) + (index % 120 === 60 ? 7 : 0);
 			renderer.pushFrame(frame);
 			renderer.draw();
+			expect(renderer.stats.scale).toBe(1);
+		}
+		expect(renderer.stats.drawMs).toBe(0);
+	});
+
+	it('without rAF timestamps the budget is CPU time only: recurring late starts and jitter hold scale 1', () => {
+		const vsync = 1000 / 60;
+		const frame = new Float64Array(8).fill(0.5);
+		const random = lcg(65);
+		// Recurring late starts: a draw 6 to 10 ms after its vsync every 4 to 15 frames.
+		let lateAt = 4;
+		const recurring = (index: number) => {
+			if (index < lateAt) return 0;
+			lateAt = index + 4 + Math.floor(random() * 12);
+			return 6 + random() * 4;
+		};
+		// Uniform jitter: every draw starts 0 to 10 ms after its vsync.
+		const jitter = () => random() * 10;
+		for (const offset of [recurring, jitter]) {
+			const clock = { t: 0 };
+			const { renderer } = setup({ now: () => clock.t });
+			renderer.resize(400, 200, 1);
+			for (let index = 0; index < 3000; index += 1) {
+				clock.t = index * vsync + offset(index);
+				renderer.pushFrame(frame);
+				renderer.draw();
+				expect(renderer.stats.scale).toBe(1);
+			}
+			expect(renderer.stats.drawMs).toBe(0);
+		}
+		// The cost of that: GPU-bound frames (two refreshes each, 0 ms of CPU) go unseen.
+		const clock = { t: 0 };
+		const { renderer } = setup({ now: () => clock.t });
+		renderer.resize(400, 200, 1);
+		for (let index = 0; index < 600; index += 1) {
+			clock.t += index < 200 ? vsync : 2 * vsync;
+			renderer.pushFrame(frame);
+			renderer.draw();
+		}
+		expect(renderer.stats.scale).toBe(1);
+	});
+
+	it('with exact rAF timestamps the same recurring late starts and jitter hold scale 1', () => {
+		const vsync = 1000 / 60;
+		const frame = new Float64Array(8).fill(0.5);
+		const random = lcg(66);
+		let lateAt = 4;
+		const recurring = (index: number) => {
+			if (index < lateAt) return 0;
+			lateAt = index + 4 + Math.floor(random() * 12);
+			return 6 + random() * 4;
+		};
+		const jitter = () => random() * 10;
+		for (const offset of [recurring, jitter]) {
+			const clock = { t: 0 };
+			const { renderer } = setup({ now: () => clock.t });
+			renderer.resize(400, 200, 1);
+			for (let index = 0; index < 3000; index += 1) {
+				clock.t = index * vsync + offset(index);
+				renderer.pushFrame(frame);
+				renderer.draw(index * vsync);
+				expect(renderer.stats.scale).toBe(1);
+			}
+			expect(renderer.stats.drawMs).toBe(0);
+		}
+	});
+
+	it('GPU-bound from the first frame, with occasional fast frames, steps down and stays down (resets are rate-limited)', () => {
+		// The verifier's pattern, timestamped: 33 ms frames at full size with one 16.7 ms
+		// frame every 13 to 17 (and, sparser, every 15 to 19), and 60 fps once stepped down
+		// to 0.75 or below. The sparser one never stepped down on fc8c3f6: each time a fast
+		// frame left the ring the estimate rose 1.5 times, and the reset that followed kept
+		// the budget from ever seeing 30 frames over.
+		const vsync = 1000 / 60;
+		const frame = new Float64Array(8).fill(0.5);
+		const frames = 6000;
+		for (const every of [13, 15]) {
+			const random = lcg(67);
+			const { renderer } = setup({ now: () => 0 });
+			renderer.resize(400, 200, 1);
+			let time = 0;
+			let fastAt = every;
+			let below = 0;
+			let rises = 0;
+			for (let index = 0; index < frames; index += 1) {
+				let interval = vsync;
+				if (renderer.stats.scale === 1) {
+					if (index >= fastAt) fastAt = index + every + Math.floor(random() * 5);
+					else interval = 33;
+				}
+				time += interval;
+				const before = renderer.stats.scale;
+				renderer.pushFrame(frame);
+				renderer.draw(time);
+				if (renderer.stats.scale > before) rises += 1;
+				if (renderer.stats.scale < 1) below += 1;
+			}
+			expect(below / frames).toBeGreaterThan(0.7);
+			// Each return to full size is the calm recovery (240 frames), not reset churn.
+			expect(rises).toBeLessThan(frames / 240 + 2);
+		}
+	});
+
+	it('a throttled or hidden tab (200 ms intervals) is a gap, not lateness', () => {
+		const vsync = 1000 / 60;
+		const { renderer } = setup({ now: () => 0 });
+		renderer.resize(400, 200, 1);
+		const frame = new Float64Array(8).fill(0.5);
+		let time = 0;
+		const run = (frames: number, interval: (index: number) => number) => {
+			for (let index = 0; index < frames; index += 1) {
+				time += interval(index);
+				renderer.pushFrame(frame);
+				renderer.draw(time);
+				expect(renderer.stats.scale).toBe(1);
+			}
+		};
+		run(300, () => vsync);
+		// A background tab throttled to 5 fps, then on and off at 200 ms.
+		run(60, () => 200);
+		run(300, (index) => (index % 3 ? vsync : 200));
+		run(300, () => vsync);
+		expect(renderer.stats.drawMs).toBe(0);
+	});
+
+	it('a start-up burst of short intervals does not set the refresh estimate', () => {
+		const vsync = 1000 / 60;
+		const { renderer } = setup({ now: () => 0 });
+		renderer.resize(400, 200, 1);
+		const frame = new Float64Array(8).fill(0.5);
+		let time = 0;
+		// 20 first frames 5 to 8 ms apart (the first callbacks after a mount), then 60 Hz.
+		for (let index = 0; index < 600; index += 1) {
+			time += index < 20 ? 5 + (index % 4) : vsync;
+			renderer.pushFrame(frame);
+			renderer.draw(time);
 			expect(renderer.stats.scale).toBe(1);
 		}
 		expect(renderer.stats.drawMs).toBe(0);
@@ -317,7 +464,7 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 			for (let index = 0; index < frames; index += 1) {
 				clock.t += interval;
 				renderer.pushFrame(frame);
-				renderer.draw();
+				renderer.draw(clock.t);
 				scales.push(renderer.stats.scale);
 			}
 		};
@@ -430,17 +577,18 @@ describe('Canvas2D ring renderer (1.1.0)', () => {
 			now: () => clock.t,
 		});
 		renderer.resize(400, 200, 1);
-		for (let index = 0; index < 10; index += 1) {
+		// Past the 30-interval warm-up and the 30 intervals lateness waits for.
+		for (let index = 0; index < 70; index += 1) {
 			clock.t += 16.7;
 			renderer.pushFrame([0.5, 0.5, 0.5, 0.5]);
-			renderer.draw();
+			renderer.draw(clock.t);
 		}
 		let stepped: string[] = [];
 		for (let index = 0; index < 40 && renderer.stats.scale === 1; index += 1) {
 			clock.t += 50;
 			renderer.pushFrame([0.5, 0.5, 0.5, 0.5]);
 			ctx.ops.length = 0;
-			renderer.draw();
+			renderer.draw(clock.t);
 			stepped = [...ctx.ops];
 		}
 		expect(renderer.stats.scale).toBe(0.75);

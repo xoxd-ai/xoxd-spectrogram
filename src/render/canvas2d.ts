@@ -3,10 +3,11 @@
  * features and the same mirrored ring as the WebGL2 renderer, drawn as two stroked
  * polylines over a background fill. Unit vectors and colour strings are built once, so a
  * draw allocates nothing. Chromium rasterises Canvas2D on the GPU after `draw()` returns,
- * so the frame-time budget is fed each frame's interval as well as its CPU time.
+ * so when the host passes the rAF timestamp to `draw(time)` the frame-time budget is fed
+ * each frame's lateness as well as its CPU time; without it, CPU time alone.
  */
 import { FrameBudget, PaintCost } from './budget.js';
-import { backingSize, defaultNow, frameTime, motionQuery, paletteCss, paletteTable } from './common.js';
+import { backingSize, defaultNow, isFrameTime, motionQuery, paletteCss, paletteTable } from './common.js';
 import { BandFeatures } from './features.js';
 import type { MotionQuery, RendererStats, RingRenderer, RingRendererOptions } from './types.js';
 
@@ -146,18 +147,20 @@ export class Canvas2DRingRenderer implements RingRenderer {
 	 * The per-animation-frame entry point. It first settles the previous frame's cost into
 	 * the budget, and when that changes the scale it resizes before painting, so a scale
 	 * step never leaves a cleared (blank) canvas on screen. `time` is the optional
-	 * `requestAnimationFrame` timestamp; when given, frame intervals are measured from it
-	 * rather than from the clock at the start of the draw (see `SpectrumRenderer.draw`).
+	 * `requestAnimationFrame` timestamp; only when it is given is frame lateness measured
+	 * (from it), else the budget sees the paint's CPU time alone (see
+	 * `SpectrumRenderer.draw`).
 	 */
 	draw(time?: number): void {
 		if (this.#destroyed) return;
 		const start = this.#now();
-		const at = frameTime(time, start);
-		if (!this.#static && this.#cost.settle(at)) {
+		const stamped = isFrameTime(time);
+		const at = stamped ? time : start;
+		if (!this.#static && this.#cost.settle(at, stamped)) {
 			this.#applySize();
 			this.#dirty = true;
 		}
-		if (this.#paint() && !this.#static) this.#cost.painted(start, this.#now(), at);
+		if (this.#paint() && !this.#static) this.#cost.painted(start, this.#now(), at, stamped);
 	}
 
 	/** Paint anything pending; true when it painted. Not timed for the budget. */

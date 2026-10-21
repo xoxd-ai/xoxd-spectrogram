@@ -15,16 +15,17 @@ export interface SpectrumRenderer {
 	/** Fold one frame (`bins` values, newest last) into the picture. */
 	pushFrame(frame: ArrayLike<number>): void;
 	/**
-	 * Paint anything pending; cheap when idle. Call it once on every animation frame
-	 * (`requestAnimationFrame`) while animating, including frames with nothing new pushed,
-	 * and stop calling it when paused. The frame-time budget reads the interval between
-	 * calls as the frame interval, so a host that draws only when a worker batch lands
-	 * would have its gaps read as late frames and its backing store stepped down.
-	 * Pass the `requestAnimationFrame` timestamp as `time` (`requestAnimationFrame((t) =>
-	 * renderer.draw(t))`): frame intervals are then measured from the vsync-aligned
-	 * timestamp rather than from the clock when `draw` starts, so a draw that starts late
-	 * (another callback ran first) is not mistaken for a short or a late frame. Pass it on
-	 * every call or on none. Without it the renderer's clock (`now`) is used.
+	 * Paint anything pending; cheap when idle. Call it once on every animation frame while
+	 * animating, including frames with nothing new pushed, and stop calling it when paused.
+	 * The recommended loop is `requestAnimationFrame((t) => renderer.draw(t))`.
+	 *
+	 * `time` is the `requestAnimationFrame` timestamp. Only when it is given (a finite
+	 * number) does the frame-time budget measure frame lateness: the interval between two
+	 * timestamped draws is the frame interval, so GPU-bound frames (GPU work runs after
+	 * `draw` returns) show as late and step the backing store down. A host that passes it
+	 * must draw on every animation frame, or its gaps read as late frames. Without `time`
+	 * the budget uses the paint's CPU time alone: a draw that starts late is never
+	 * mistaken for a late frame, and a GPU-bound device is not detected.
 	 */
 	draw(time?: number): void;
 	/** Back to the resting picture (track change, seek). */
@@ -73,14 +74,12 @@ export interface RingRendererOptions {
 	maxDpr?: number;
 	/**
 	 * Milliseconds a frame may cost on average before the backing store steps down
-	 * (default 4). A frame's cost is the larger of its paint's CPU time and how late the
-	 * next animation frame came (see `PaintCost` in budget.ts), so GPU-bound frames count.
+	 * (default 4). A frame's cost is its paint's CPU time; when `draw(time)` gets the rAF
+	 * timestamp, it is the larger of that and how late the next animation frame came (see
+	 * `PaintCost` in budget.ts), so GPU-bound frames count.
 	 */
 	budgetMs?: number;
-	/**
-	 * Clock for the frame-time budget (default performance.now): a paint's CPU time, and
-	 * the frame interval when `draw` is not given the rAF timestamp.
-	 */
+	/** Clock for a paint's CPU time in the frame-time budget (default performance.now). */
 	now?: () => number;
 }
 
@@ -90,7 +89,10 @@ export interface RendererStats {
 	readonly frames: number;
 	/** Draws that reached the GPU or canvas. */
 	readonly draws: number;
-	/** Exponential average of a frame's cost (CPU time or lateness, the larger), in ms. */
+	/**
+	 * Exponential average of a frame's cost in ms: CPU time, or with rAF timestamps the
+	 * larger of CPU time and lateness.
+	 */
 	readonly drawMs: number;
 	/** Backing-store scale chosen by the frame-time budget (1, 0.75 or 0.5). */
 	readonly scale: number;

@@ -46,13 +46,11 @@ Peers the consumer provides from its own lockfile, pinned exactly:
 
 - `SpectrumRenderer` is `{ kind, resize, pushFrame, draw, clear, destroy }`. The
   factories return a `RingRenderer`: that seam plus a live `stats` (`RendererStats`).
-  `draw` is cheap when nothing changed. Call it on every animation frame from
-  `requestAnimationFrame` while animating, including frames where no worker batch
-  arrived, and stop calling it when paused; the frame-time budget reads the interval
-  between calls, so drawing only when data lands would read as late frames. Pass the
-  `requestAnimationFrame` timestamp as `draw(time)` (on every call or on none): the
-  interval is then measured from that vsync-aligned timestamp instead of the clock when
-  `draw` starts, so a draw that starts late is not mistaken for a short or late frame.
+  `draw` is cheap when nothing changed. Call it on every animation frame while
+  animating, including frames where no worker batch arrived, and stop calling it when
+  paused. The recommended loop is `requestAnimationFrame((t) => renderer.draw(t))`:
+  only with the rAF timestamp does the frame-time budget see GPU-bound frames (below),
+  and then drawing only when data lands would read its gaps as late frames.
 - `createSpectrumRenderer` probes WebGL2 on a throwaway canvas first (hardware context
   with `failIfMajorPerformanceCaveat`, then a compile and link of the ring program), so
   a refused or broken WebGL2 leaves the host's canvas free for the Canvas2D ring.
@@ -79,22 +77,35 @@ Peers the consumer provides from its own lockfile, pinned exactly:
   renderer paints nothing more; destroy it and bring a fresh canvas. The device pixel
   ratio is capped by `maxDpr` (2), and the viewport follows the drawing buffer the
   browser actually gave (it clamps oversized backing stores).
-- Frame-time budget: GPU work runs after `draw()` returns, so a frame's cost is the
-  larger of its paint's CPU time and how late the next `draw()` call came: the interval
-  (between rAF timestamps when `draw(time)` gets them, else between draw starts) minus
-  the refresh estimate, once it passes 1.5 times that. The refresh estimate is the
-  8th-fastest of the last 120 intervals, so a few short intervals from a draw that
-  started late do not move it. Sustained averages over `budgetMs` (4 ms) step the
-  backing store down to 0.75 and 0.5 of full size, and a long calm steps it back up.
-  The resize happens at the start of a draw, before it paints. Because the refresh
-  estimate looks back only 120 frames, a lasting rate change (a 30 fps power-saving
-  cap, a variable-refresh display dropping from 120 to 60 Hz) is learnt about 120
-  frames in (2 to 4 s); the step-downs until then are known to have been the new rate,
-  so the budget resets and the store returns to full size at once. Limits: a device
-  that is fill-rate bound at a steady rate, from its very first frame or still after it
-  has stepped down, comes to look like a slower display and is not held stepped down,
-  and late frames caused by other work on the page count too. `renderer.stats` reports
-  it.
+- Frame-time budget: sustained average frame costs over `budgetMs` (4 ms) step the
+  backing store down to 0.75 and 0.5 of full size, and a long calm steps it back up. The
+  resize happens at the start of a draw, before it paints. What a frame costs depends on
+  whether the host passes the rAF timestamp:
+  - `draw(time)` (recommended): GPU work runs after `draw()` returns, so a frame's cost
+    is the larger of its paint's CPU time and how late the next timestamp came: the
+    interval minus the refresh estimate, once it passes 1.5 times that. The refresh
+    estimate is the 8th-fastest of the last 120 intervals, so a few short intervals do
+    not move it. The first 30 intervals are a warm-up and not remembered, and lateness
+    waits until 30 more are, so a start-up burst cannot set the estimate. An interval
+    over 4 times the estimate (a throttled or hidden tab) is a gap, not lateness.
+    Because the estimate looks back only 120 frames, a lasting rate change (a 30 fps
+    power-saving cap, a variable-refresh display dropping from 120 to 60 Hz) is learnt
+    about 120 frames in (2 to 4 s). Once the store has stepped down and the estimate
+    has risen past 1.5 times the one in force at that first step-down, the step-downs
+    are known to have been the new rate, so the budget resets and the store returns to
+    full size at once; at most one such reset happens per 120 frames.
+  - `draw()` with no timestamp: the cost is the paint's CPU time alone. The clock at
+    the start of `draw()` moves with whatever else ran in the frame, so it cannot tell
+    a late frame from a late start, and lateness is not measured.
+
+  Limits: without the timestamp, a GPU-bound (fill-rate-bound) device is not detected
+  and its store is not stepped down. With it, a device that is fill-rate bound at a
+  steady rate from its very first frame (with fewer than 8 faster frames in any 120)
+  looks like a slower display and is not stepped down; one still fill-rate bound after
+  it has stepped down comes to look like a slower display and returns to full size (at
+  most once per 120 frames); a sudden drop to under a quarter of the refresh rate reads
+  as gaps rather than lateness; and late frames caused by other work on the page count
+  too. `renderer.stats` reports the scale and the average cost.
 
 ## Stack (RU1, RU13/RU13b)
 

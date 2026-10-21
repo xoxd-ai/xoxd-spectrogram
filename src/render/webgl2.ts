@@ -4,11 +4,12 @@
  * two preallocated Float32Arrays and three scalars and issues one three-vertex draw, so a
  * frame allocates nothing. DPR-aware, recovers from context loss, paints a single static
  * frame under reduced motion, and steps its backing store down when frames run over the
- * frame-time budget. GPU work runs after `draw()` returns, so the budget is fed each
- * frame's interval as well as its CPU time (see `PaintCost`).
+ * frame-time budget. GPU work runs after `draw()` returns, so when the host passes the
+ * rAF timestamp to `draw(time)` the budget is fed each frame's lateness as well as its
+ * CPU time; without it, CPU time alone (see `PaintCost`).
  */
 import { FrameBudget, PaintCost } from './budget.js';
-import { backingSize, defaultNow, frameTime, motionQuery, paletteTable } from './common.js';
+import { backingSize, defaultNow, isFrameTime, motionQuery, paletteTable } from './common.js';
 import { BandFeatures } from './features.js';
 import { createRingResources, deleteRingResources, releaseContext, type RingResources } from './gl.js';
 import type { MotionQuery, RendererStats, RingRenderer, RingRendererOptions } from './types.js';
@@ -144,18 +145,20 @@ export class WebGL2RingRenderer implements RingRenderer {
 	 * The per-animation-frame entry point. It first settles the previous frame's cost into
 	 * the budget, and when that changes the scale it resizes before painting, so a scale
 	 * step never leaves a cleared (blank) buffer on screen. `time` is the optional
-	 * `requestAnimationFrame` timestamp; when given, frame intervals are measured from it
-	 * rather than from the clock at the start of the draw (see `SpectrumRenderer.draw`).
+	 * `requestAnimationFrame` timestamp; only when it is given is frame lateness measured
+	 * (from it), else the budget sees the paint's CPU time alone (see
+	 * `SpectrumRenderer.draw`).
 	 */
 	draw(time?: number): void {
 		if (this.#destroyed) return;
 		const start = this.#now();
-		const at = frameTime(time, start);
-		if (!this.#static && this.#cost.settle(at)) {
+		const stamped = isFrameTime(time);
+		const at = stamped ? time : start;
+		if (!this.#static && this.#cost.settle(at, stamped)) {
 			this.#applySize();
 			this.#dirty = true;
 		}
-		if (this.#paint() && !this.#static) this.#cost.painted(start, this.#now(), at);
+		if (this.#paint() && !this.#static) this.#cost.painted(start, this.#now(), at, stamped);
 	}
 
 	/** Paint anything pending; true when a draw call went out. Not timed for the budget. */

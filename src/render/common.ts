@@ -41,6 +41,6 @@ export function motionQuery(option: boolean | MotionQuery | undefined): MotionQu
 
 export const defaultNow = (): number => (typeof performance === 'undefined' ? Date.now() : performance.now());
 
-/** A draw's frame time: the host's rAF timestamp when it is a finite number, else `now`. */
-export const frameTime = (time: number | undefined, now: number): number =>
-	typeof time === 'number' && Number.isFinite(time) ? time : now;
+/** The host passed a usable rAF timestamp to `draw(time)`: a finite number. */
+export const isFrameTime = (time: number | undefined): time is number =>
+	typeof time === 'number' && Number.isFinite(time);
