@@ -6,7 +6,7 @@
  */
 import { Canvas2DRingRenderer, type RingCanvas2D } from './canvas2d.js';
 import { GL_ATTRIBUTES, linkRingProgram, releaseContext } from './gl.js';
-import type { RingRendererOptions, SpectrumRenderer } from './types.js';
+import type { RingRenderer, RingRendererOptions } from './types.js';
 import { WebGL2RingRenderer } from './webgl2.js';
 
 /** Bumped when the render seam changes shape; consumers may capability-check it. */
@@ -25,14 +25,16 @@ function probeCanvas(): ContextSource | null {
 	return null;
 }
 
-let probed: boolean | null = null;
+let supportedOnce = false;
 
 /**
  * True when this browser gives a hardware WebGL2 context that compiles the ring program.
- * Memoised for the page; the probe context is released at once.
+ * The probe context is released at once. Only a success is memoised for the page: a
+ * failure can be transient (a GPU-process restart, a squeeze on the context cap), so the
+ * next call probes again.
  */
 export function webgl2Supported(createCanvas: () => ContextSource | null = probeCanvas): boolean {
-	if (probed !== null && createCanvas === probeCanvas) return probed;
+	if (supportedOnce && createCanvas === probeCanvas) return true;
 	let ok = false;
 	try {
 		const canvas = createCanvas();
@@ -45,7 +47,7 @@ export function webgl2Supported(createCanvas: () => ContextSource | null = probe
 	} catch {
 		ok = false;
 	}
-	if (createCanvas === probeCanvas) probed = ok;
+	if (ok && createCanvas === probeCanvas) supportedOnce = true;
 	return ok;
 }
 
@@ -56,7 +58,7 @@ export function webgl2Supported(createCanvas: () => ContextSource | null = probe
  * canvas unable to give a 2D context, so the host's fallback needs a fresh canvas or a
  * non-canvas fallback.
  */
-export function createWebGL2RingRenderer(canvas: ContextSource, options: RingRendererOptions): SpectrumRenderer | null {
+export function createWebGL2RingRenderer(canvas: ContextSource, options: RingRendererOptions): RingRenderer | null {
 	const gl = canvas.getContext('webgl2', GL_ATTRIBUTES) as WebGL2RenderingContext | null;
 	if (!gl) return null;
 	try {
@@ -70,7 +72,7 @@ export function createWebGL2RingRenderer(canvas: ContextSource, options: RingRen
 export function createCanvas2DRingRenderer(
 	canvas: ContextSource,
 	options: RingRendererOptions,
-): SpectrumRenderer | null {
+): RingRenderer | null {
 	const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) as RingCanvas2D | null;
 	return ctx ? new Canvas2DRingRenderer(ctx, options) : null;
 }
@@ -83,10 +85,13 @@ export interface CreateRendererOptions extends RingRendererOptions {
 }
 
 /**
- * WebGL2 where it is supported, Canvas2D otherwise; null only when the canvas gives
- * neither context.
+ * WebGL2 where it is supported, Canvas2D otherwise. Null in two cases: the canvas gives
+ * neither context, or the probe passed but the WebGL2 renderer could not be built on
+ * `canvas` (a context lost or a GPU process gone between probe and construction). In the
+ * second case `canvas` is already bound to WebGL2 and cannot give a 2D context, so the
+ * host needs a fresh canvas (`createCanvas2DRingRenderer` on it) or a non-canvas fallback.
  */
-export function createSpectrumRenderer(canvas: ContextSource, options: CreateRendererOptions): SpectrumRenderer | null {
+export function createSpectrumRenderer(canvas: ContextSource, options: CreateRendererOptions): RingRenderer | null {
 	const { prefer = 'webgl2', supported = () => webgl2Supported(), ...ring } = options;
 	if (prefer === 'webgl2' && supported()) {
 		const renderer = createWebGL2RingRenderer(canvas, ring);

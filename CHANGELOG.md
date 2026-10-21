@@ -4,7 +4,8 @@
 
 Minor, non-breaking: visualizer renderers on a new Svelte-free subpath,
 `@xoxd/spectrogram/render` (roachbait.band RB-065, TIN-6740). Nothing existing changes
-shape or behaviour; `/core`, `/worker` and the root export exactly what 1.0.1 did.
+shape or behaviour; `/core`, `/worker` and the root export exactly what 1.0.1 did
+(the bundled worker is now minified; see Changed).
 
 ### Added
 
@@ -12,22 +13,41 @@ shape or behaviour; `/core`, `/worker` and the root export exactly what 1.0.1 di
   spectral flux and PCEN bands. One program, one empty vertex array (a full-screen
   triangle from `gl_VertexID`), one 256x1 palette texture; per draw two preallocated
   `Float32Array` uploads, three scalars and one draw call. DPR-aware, context-loss
-  recovery, a reduced-motion static frame, and a frame-time budget that steps the
-  backing store down (1, 0.75, 0.5).
+  recovery (`stats.failed` when a rebuild after restore fails), a viewport that follows
+  the drawing buffer the browser gave, a reduced-motion static frame, and a frame-time
+  budget that steps the backing store down (1, 0.75, 0.5). A frame's cost for the
+  budget is the larger of its paint's CPU time and how late the next animation frame
+  came, since GPU work runs after `draw()` returns. A scale step resizes at the start
+  of a draw, before it paints.
 - `Canvas2DRingRenderer`: the same ring on Canvas2D, the fallback where WebGL2 is
   absent or refused.
-- `createSpectrumRenderer`, `createWebGL2RingRenderer`, `createCanvas2DRingRenderer`,
-  `webgl2Supported` (a memoised probe on a throwaway canvas) and `RENDER_API_VERSION`.
+- `createSpectrumRenderer`, `createWebGL2RingRenderer`, `createCanvas2DRingRenderer`
+  (each returns a `RingRenderer`, or null), `webgl2Supported` (a probe on a throwaway
+  canvas; a success is memoised, a failure is retried) and `RENDER_API_VERSION`.
 - `BandFeatures` (bands, spectral flux, held peaks; allocation-free per frame),
-  `FrameBudget`, `bandEdges`, `MAX_BANDS`, `paletteTable`, `rendererBackingSize`, the
-  ring's GLSL ES 3.00 sources and `RING_UNIFORMS`.
-- The `SpectrumRenderer`, `RingRendererOptions`, `RendererStats` and `MotionQuery` types.
+  `bandEdges`, `MAX_BANDS`, `FrameBudget`, `BUDGET_SCALES`, `paletteTable`,
+  `rendererBackingSize`, `REDUCED_MOTION_QUERY`, the ring's GLSL ES 3.00 sources
+  (`RING_VERTEX_SHADER`, `RING_FRAGMENT_SHADER`) and `RING_UNIFORMS`.
+- Types: `SpectrumRenderer`, `RingRenderer` (the seam plus `stats`), `RendererKind`,
+  `VisualizerMode`, `RingRendererOptions`, `RendererStats`, `MotionQuery`,
+  `CreateRendererOptions`, `ContextSource`, `RingCanvas2D`, `FeatureOptions`,
+  `BudgetOptions` and `RingUniform`.
+- This list is the whole `/render` surface. The WebGL plumbing (`gl.ts`) and the
+  budget's frame-interval helper stay internal.
 - All of the above are exported from `@xoxd/spectrogram/render` only. Neither `/core`
   nor the root re-exports them, so a host that imports the root statically (for
   `createDspClient`) and `import()`s `/render` gets the renderer in its own lazy chunk.
   Tests use a headless WebGL2 recorder (`test/render/gl-mock.ts`).
 - `destroy()` releases the WebGL2 context, and a construction failure in
-  `createWebGL2RingRenderer` releases the context it took before returning null.
+  `createWebGL2RingRenderer` releases the context it took before returning null. In
+  that case the canvas cannot give a 2D context, so `createSpectrumRenderer` returns
+  null too and the host needs a fresh canvas for Canvas2D.
+
+### Changed
+
+- `dist/worker/dsp.worker.js` is minified. Its behaviour and message protocol are
+  unchanged. It no longer embeds module paths such as `node_modules/fft.js/lib/fft.js`;
+  NOTICE still carries the fft.js MIT attribution.
 
 ### Migration
 

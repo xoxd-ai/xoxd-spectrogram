@@ -1,13 +1,14 @@
 /**
- * Frame-time budget. The renderers time each draw's CPU cost and keep an exponential
- * average; a sustained average over budget steps the backing store down (1 → 0.75 → 0.5)
- * and a long stretch well under budget steps it back up. Hysteresis keeps it from
- * oscillating, and nothing here allocates.
+ * Frame-time budget. The renderers feed it one cost per painted frame (see `PaintCost`:
+ * the paint's CPU time or how late the next animation frame came, whichever is larger)
+ * and it keeps an exponential average; a sustained average over budget steps the backing
+ * store down (1 → 0.75 → 0.5) and a long stretch well under budget steps it back up.
+ * Hysteresis keeps it from oscillating, and nothing here allocates.
  */
 export const BUDGET_SCALES: readonly number[] = Object.freeze([1, 0.75, 0.5]);
 
 export interface BudgetOptions {
-	/** Average CPU ms a draw may cost (default 4: a quarter of a 60 Hz frame). */
+	/** Average ms a frame may cost (default 4: a quarter of a 60 Hz frame). */
 	budgetMs?: number;
 	/** Consecutive over-budget draws before stepping down (default 30). */
 	window?: number;
@@ -42,7 +43,7 @@ export class FrameBudget {
 		return this.scales[this.#index];
 	}
 
-	/** Record one draw's cost; true when the scale changed (the caller resizes its backing store). */
+	/** Record one frame's cost; true when the scale changed (the caller resizes its backing store). */
 	record(ms: number): boolean {
 		const cost = ms > 0 && ms < Infinity ? ms : 0;
 		this.#average = this.#samples === 0 ? cost : this.#average * 0.9 + cost * 0.1;
@@ -76,5 +77,66 @@ export class FrameBudget {
 		this.#over = 0;
 		this.#under = 0;
 		this.#index = 0;
+	}
+}
+
+/** Intervals outside this window are not frame-to-frame (a burst, a pause, a hidden tab). */
+const MIN_FRAME_MS = 4;
+const MAX_FRAME_MS = 250;
+/** A frame counts as late once its interval passes this multiple of the fastest one seen. */
+const LATE_FACTOR = 1.5;
+
+/**
+ * What a painted frame cost, for the budget. GPU work (WebGL2 draws, and Chromium's
+ * deferred Canvas2D rasterisation) runs after `draw()` returns, so the CPU time of the
+ * paint alone misses a fill-rate-bound device. The renderer is drawn once per animation
+ * frame, so the interval from one painted `draw()` to the next `draw()` call is the frame
+ * interval, and a GPU that cannot keep up shows as late frames. The cost recorded is the
+ * larger of the paint's CPU time and the lateness: the interval minus the fastest
+ * interval seen (the display's refresh), counted only once the interval passes 1.5 times
+ * that, so scheduling jitter does not count. A device that is fill-rate bound from its
+ * very first frame at a steady rate looks like a slower display and is not stepped down.
+ * Lateness from other main-thread work on the page counts too.
+ */
+export class PaintCost {
+	readonly #budget: FrameBudget;
+	#paintedAt = -1;
+	#cpu = 0;
+	#refresh = Infinity;
+
+	constructor(budget: FrameBudget) {
+		this.#budget = budget;
+	}
+
+	/** The fastest frame interval seen so far, in ms (Infinity before two painted frames). */
+	get refreshMs(): number {
+		return this.#refresh;
+	}
+
+	/**
+	 * At the top of a per-frame `draw()`, before painting: settle the previous paint's cost
+	 * into the budget. True when the scale changed, so the caller resizes before it paints.
+	 */
+	settle(now: number): boolean {
+		if (this.#paintedAt < 0) return false;
+		const interval = now - this.#paintedAt;
+		this.#paintedAt = -1;
+		let late = 0;
+		if (interval >= MIN_FRAME_MS && interval <= MAX_FRAME_MS) {
+			if (interval < this.#refresh) this.#refresh = interval;
+			if (interval > this.#refresh * LATE_FACTOR) late = interval - this.#refresh;
+		}
+		return this.#budget.record(Math.max(this.#cpu, late));
+	}
+
+	/** A per-frame paint ran from `start` to `end` (ms on the renderer's clock). */
+	painted(start: number, end: number): void {
+		this.#paintedAt = start;
+		this.#cpu = end - start;
+	}
+
+	/** Forget an unsettled paint (a static frame, a clear, a lost context). */
+	cancel(): void {
+		this.#paintedAt = -1;
 	}
 }

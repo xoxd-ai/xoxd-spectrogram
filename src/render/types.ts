@@ -21,6 +21,15 @@ export interface SpectrumRenderer {
 
 export type RendererKind = 'webgl2' | 'canvas2d';
 
+/**
+ * What this module's factories return: the seam plus the ring's live `stats`. Assignable
+ * to `SpectrumRenderer`, so a host that stores the seam type needs no adapter.
+ */
+export interface RingRenderer extends SpectrumRenderer {
+	readonly kind: RendererKind;
+	readonly stats: RendererStats;
+}
+
 /** Visual modes. `ring`: a mirrored radial band ring that breathes with spectral flux. */
 export type VisualizerMode = 'ring';
 
@@ -49,7 +58,11 @@ export interface RingRendererOptions {
 	reducedMotion?: boolean | MotionQuery;
 	/** Device pixel ratio cap (default 2). */
 	maxDpr?: number;
-	/** CPU milliseconds a draw may cost on average before the backing store steps down (default 4). */
+	/**
+	 * Milliseconds a frame may cost on average before the backing store steps down
+	 * (default 4). A frame's cost is the larger of its paint's CPU time and how late the
+	 * next animation frame came (see `PaintCost` in budget.ts), so GPU-bound frames count.
+	 */
 	budgetMs?: number;
 	/** Clock for the frame-time budget (default performance.now). */
 	now?: () => number;
@@ -61,7 +74,7 @@ export interface RendererStats {
 	readonly frames: number;
 	/** Draws that reached the GPU or canvas. */
 	readonly draws: number;
-	/** Exponential average of a draw's CPU cost, in ms. */
+	/** Exponential average of a frame's cost (CPU time or lateness, the larger), in ms. */
 	readonly drawMs: number;
 	/** Backing-store scale chosen by the frame-time budget (1, 0.75 or 0.5). */
 	readonly scale: number;
@@ -69,4 +82,10 @@ export interface RendererStats {
 	readonly staticFrame: boolean;
 	/** The WebGL context is lost and not yet restored (always false for canvas2d). */
 	readonly lost: boolean;
+	/**
+	 * The WebGL context came back but the ring could not be rebuilt on it, so the renderer
+	 * paints nothing from now on (always false for canvas2d). Destroy it and bring a fresh
+	 * canvas: `createSpectrumRenderer` there, or `createCanvas2DRingRenderer`.
+	 */
+	readonly failed: boolean;
 }

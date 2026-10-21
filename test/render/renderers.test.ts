@@ -111,6 +111,20 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 		expect(gl.named('getUniformLocation')).toHaveLength(RING_UNIFORMS.length);
 		expect(gl.named('viewport').at(-1)!.args).toEqual([0, 0, 100, 100]);
 		expect(gl.named('drawArrays')).toHaveLength(1);
+		expect(renderer.stats.failed).toBe(false);
+	});
+
+	it('reports a failed rebuild after restore as stats.failed, and paints nothing after it', () => {
+		const { gl, renderer } = setup();
+		renderer.resize(100, 100, 1);
+		gl.loseContext();
+		gl.failLink = true;
+		gl.restoreContext();
+		expect(renderer.stats).toMatchObject({ lost: false, failed: true });
+		gl.reset();
+		renderer.pushFrame(new Float64Array(8).fill(1));
+		renderer.draw();
+		expect(gl.named('drawArrays')).toEqual([]);
 	});
 
 	it('reduced motion paints one static frame and ignores frames until motion is allowed', () => {
@@ -148,6 +162,72 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 		}
 		expect(renderer.stats.scale).toBe(0.75);
 		expect([canvas.width, canvas.height]).toEqual([300, 150]);
+	});
+
+	it('feeds the budget frame intervals, so GPU-bound (late) frames step it down with no CPU cost', () => {
+		// The clock only moves between frames: every paint costs 0 ms of CPU, as a real
+		// WebGL2 submission nearly does, and only the frame interval can show the GPU.
+		const clock = { t: 0 };
+		const { canvas, gl, renderer } = setup({ now: () => clock.t });
+		renderer.resize(400, 200, 1);
+		const frame = new Float64Array(8).fill(0.5);
+		const run = (frames: number, interval: (index: number) => number) => {
+			for (let index = 0; index < frames; index += 1) {
+				clock.t += interval(index);
+				renderer.pushFrame(frame);
+				gl.reset();
+				const before = renderer.stats.scale;
+				renderer.draw();
+				if (renderer.stats.scale !== before) {
+					// The step resizes before it paints: the frame on screen is never the cleared buffer.
+					const order = gl.calls.map((call) => call.name);
+					expect(order.indexOf('viewport')).toBeGreaterThanOrEqual(0);
+					expect(order.indexOf('viewport')).toBeLessThan(order.indexOf('drawArrays'));
+					expect(gl.named('uniform2f')[0].args.slice(1)).toEqual([canvas.width, canvas.height]);
+				}
+			}
+		};
+		// 60 Hz with scheduling jitter (14 / 19.4 ms), then a pause: nothing counts as late.
+		run(300, (index) => (index % 2 ? 19.4 : 14));
+		run(1, () => 2000);
+		expect(renderer.stats).toMatchObject({ scale: 1 });
+		expect(renderer.stats.drawMs).toBe(0);
+		// Every frame now takes two refreshes: 14+ ms late each, so it steps down.
+		run(40, () => 33.4);
+		expect(renderer.stats.scale).toBe(0.75);
+		expect([canvas.width, canvas.height]).toEqual([300, 150]);
+		// Back on time: a long calm steps it back up.
+		run(300, () => 16.7);
+		expect(renderer.stats.scale).toBe(1);
+		expect([canvas.width, canvas.height]).toEqual([400, 200]);
+		// Idle draws (nothing pushed) do not feed the budget.
+		const { draws } = renderer.stats;
+		for (let index = 0; index < 50; index += 1) {
+			clock.t += 100;
+			renderer.draw();
+		}
+		expect(renderer.stats.draws).toBe(draws);
+	});
+
+	it('a steady rate from the first frame reads as a slower display and is not stepped down', () => {
+		const clock = { t: 0 };
+		const { renderer } = setup({ now: () => clock.t });
+		renderer.resize(400, 200, 1);
+		for (let index = 0; index < 200; index += 1) {
+			clock.t += 33.4;
+			renderer.pushFrame(new Float64Array(8).fill(0.5));
+			renderer.draw();
+		}
+		expect(renderer.stats.scale).toBe(1);
+	});
+
+	it('viewport and u_resolution follow the drawing buffer when the browser clamps it', () => {
+		const { canvas, gl, renderer } = setup();
+		gl.maxDrawingBuffer = 4096;
+		renderer.resize(3000, 1000, 2);
+		expect([canvas.width, canvas.height]).toEqual([6000, 2000]);
+		expect(gl.named('viewport').at(-1)!.args).toEqual([0, 0, 4096, 2000]);
+		expect(gl.named('uniform2f').at(-1)!.args.slice(1)).toEqual([4096, 2000]);
 	});
 
 	it('clear() returns to silence and repaints at once; destroy() frees GL and unhooks', () => {
@@ -221,7 +301,73 @@ describe('Canvas2D ring renderer (1.1.0)', () => {
 		renderer.pushFrame([1, 1, 1, 1]);
 		renderer.draw();
 		expect(ctx.ops).toEqual([]);
-		expect(renderer.stats).toMatchObject({ kind: 'canvas2d', staticFrame: true, lost: false });
+		expect(renderer.stats).toMatchObject({ kind: 'canvas2d', staticFrame: true, lost: false, failed: false });
+	});
+
+	it('steps its backing store down on late frames and repaints at the new size in the same draw', () => {
+		const clock = { t: 0 };
+		const ctx = new FakeContext2D({ width: 100, height: 50 });
+		const renderer = new Canvas2DRingRenderer(ctx as unknown as RingCanvas2D, {
+			bins: 4,
+			palette: 'grayscale',
+			reducedMotion: false,
+			now: () => clock.t,
+		});
+		renderer.resize(400, 200, 1);
+		for (let index = 0; index < 10; index += 1) {
+			clock.t += 16.7;
+			renderer.pushFrame([0.5, 0.5, 0.5, 0.5]);
+			renderer.draw();
+		}
+		let stepped: string[] = [];
+		for (let index = 0; index < 40 && renderer.stats.scale === 1; index += 1) {
+			clock.t += 50;
+			renderer.pushFrame([0.5, 0.5, 0.5, 0.5]);
+			ctx.ops.length = 0;
+			renderer.draw();
+			stepped = [...ctx.ops];
+		}
+		expect(renderer.stats.scale).toBe(0.75);
+		expect([ctx.canvas.width, ctx.canvas.height]).toEqual([300, 150]);
+		expect(stepped[0]).toBe('fill rgb(12 12 12) 0,0 300x150');
+	});
+
+	it('follows reduced motion live, and destroy() unhooks and stops painting', () => {
+		const motion = new FakeMotion(false);
+		const ctx = new FakeContext2D({ width: 100, height: 50 });
+		const renderer = new Canvas2DRingRenderer(ctx as unknown as RingCanvas2D, {
+			bins: 4,
+			palette: 'grayscale',
+			reducedMotion: motion,
+		});
+		renderer.resize(100, 50, 1);
+		renderer.pushFrame([1, 1, 1, 1]);
+		renderer.draw();
+		expect(renderer.stats.staticFrame).toBe(false);
+		const resting = new Canvas2DRingRenderer(new FakeContext2D({ width: 1, height: 1 }) as unknown as RingCanvas2D, {
+			bins: 4,
+			reducedMotion: true,
+		}).features.levels;
+		ctx.ops.length = 0;
+		motion.set(true);
+		// The switch repaints the resting frame at once and ignores frames from then on.
+		expect(renderer.stats.staticFrame).toBe(true);
+		expect(ctx.ops[0]).toMatch(/^fill /);
+		expect([...renderer.features.levels]).toEqual([...resting]);
+		ctx.ops.length = 0;
+		renderer.pushFrame([1, 1, 1, 1]);
+		renderer.draw();
+		expect(ctx.ops).toEqual([]);
+		motion.set(false);
+		expect(renderer.stats.staticFrame).toBe(false);
+		renderer.destroy();
+		expect(motion.listeners.size).toBe(0);
+		ctx.ops.length = 0;
+		renderer.pushFrame([1, 1, 1, 1]);
+		renderer.draw();
+		renderer.resize(200, 100, 1);
+		renderer.clear();
+		expect(ctx.ops).toEqual([]);
 	});
 });
 
@@ -258,6 +404,27 @@ describe('renderer selection (1.1.0)', () => {
 		expect(createCanvas2DRingRenderer(new FakeCanvas() as unknown as ContextSource, { bins: 4 })).toBeNull();
 	});
 
+	it('returns null when WebGL2 construction fails on a probed host canvas; a fresh canvas takes Canvas2D', () => {
+		const host = new FakeCanvas();
+		(host.getContext('webgl2') as FakeGL).failLink = true;
+		host.contexts.length = 0;
+		const renderer = createSpectrumRenderer(host as unknown as ContextSource, {
+			bins: 4,
+			reducedMotion: false,
+			supported: () => true,
+		});
+		// The host canvas is bound to WebGL2 now, so it cannot give the 2D fallback.
+		expect(renderer).toBeNull();
+		expect(host.contexts).toEqual(['webgl2', '2d']);
+		expect(host.gl!.named('loseContext')).toHaveLength(1);
+		const fresh = new FakeCanvas();
+		fresh.ctx2d = new FakeContext2D(fresh);
+		const fallback = createCanvas2DRingRenderer(fresh as unknown as ContextSource, { bins: 4, reducedMotion: false });
+		expect(fallback?.kind).toBe('canvas2d');
+		// The factories' return type carries stats, with no cast.
+		expect(fallback?.stats.kind).toBe('canvas2d');
+	});
+
 	it('webgl2Supported probes a throwaway canvas: compile and link, then release it', () => {
 		const probe = new FakeCanvas();
 		expect(webgl2Supported(() => probe as unknown as ContextSource)).toBe(true);
@@ -280,6 +447,9 @@ describe('renderer selection (1.1.0)', () => {
 		expect(typeof entry.createSpectrumRenderer).toBe('function');
 		expect(typeof entry.webgl2Supported).toBe('function');
 		expect(entry.RENDER_API_VERSION).toBe(1);
+		// WebGL plumbing stays internal (not semver-frozen public API).
+		for (const internal of ['GL_ATTRIBUTES', 'createRingResources', 'linkRingProgram', 'PaintCost'])
+			expect(entry[internal]).toBeUndefined();
 		// A host that imports the root statically and this entry dynamically must get the
 		// renderer in its own lazy chunk, so neither /core nor the root may re-export it.
 		const coreEntry = core as Record<string, unknown>;

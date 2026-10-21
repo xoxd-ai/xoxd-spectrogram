@@ -10,7 +10,6 @@ export { BandFeatures, MAX_BANDS, bandEdges, type FeatureOptions } from './featu
 export { BUDGET_SCALES, FrameBudget, type BudgetOptions } from './budget.js';
 export { REDUCED_MOTION_QUERY, backingSize as rendererBackingSize, paletteTable } from './common.js';
 export { RING_FRAGMENT_SHADER, RING_UNIFORMS, RING_VERTEX_SHADER, type RingUniform } from './shaders.js';
-export { GL_ATTRIBUTES, createRingResources, linkRingProgram, type RingResources } from './gl.js';
 export { WebGL2RingRenderer } from './webgl2.js';
 export { Canvas2DRingRenderer, type RingCanvas2D } from './canvas2d.js';
 export {

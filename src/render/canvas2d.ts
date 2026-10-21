@@ -2,12 +2,13 @@
  * Canvas2D ring renderer (1.1.0): the fallback where WebGL2 is absent or refused. The same
  * features and the same mirrored ring as the WebGL2 renderer, drawn as two stroked
  * polylines over a background fill. Unit vectors and colour strings are built once, so a
- * draw allocates nothing.
+ * draw allocates nothing. Chromium rasterises Canvas2D on the GPU after `draw()` returns,
+ * so the frame-time budget is fed each frame's interval as well as its CPU time.
  */
-import { FrameBudget } from './budget.js';
+import { FrameBudget, PaintCost } from './budget.js';
 import { backingSize, defaultNow, motionQuery, paletteCss, paletteTable } from './common.js';
 import { BandFeatures } from './features.js';
-import type { MotionQuery, RendererStats, RingRendererOptions, SpectrumRenderer } from './types.js';
+import type { MotionQuery, RendererStats, RingRenderer, RingRendererOptions } from './types.js';
 
 /** The slice of CanvasRenderingContext2D this renderer uses (a fake in tests). */
 export interface RingCanvas2D {
@@ -23,13 +24,14 @@ export interface RingCanvas2D {
 	stroke(): void;
 }
 
-export class Canvas2DRingRenderer implements SpectrumRenderer {
+export class Canvas2DRingRenderer implements RingRenderer {
 	readonly kind = 'canvas2d';
 	readonly bins: number;
 	readonly features: BandFeatures;
 	readonly #ctx: RingCanvas2D;
 	readonly #css: string[];
 	readonly #budget: FrameBudget;
+	readonly #cost: PaintCost;
 	readonly #now: () => number;
 	readonly #maxDpr: number;
 	readonly #motion: MotionQuery;
@@ -51,6 +53,7 @@ export class Canvas2DRingRenderer implements SpectrumRenderer {
 		this.features = new BandFeatures(options.bins, options.bands);
 		this.#css = paletteCss(paletteTable(options.palette));
 		this.#budget = new FrameBudget({ budgetMs: options.budgetMs });
+		this.#cost = new PaintCost(this.#budget);
 		this.#now = options.now ?? defaultNow;
 		this.#maxDpr = options.maxDpr ?? 2;
 		this.#motion = motionQuery(options.reducedMotion);
@@ -76,6 +79,7 @@ export class Canvas2DRingRenderer implements SpectrumRenderer {
 			scale: this.#budget.scale,
 			staticFrame: this.#static,
 			lost: false,
+			failed: false,
 		};
 	}
 
@@ -85,8 +89,9 @@ export class Canvas2DRingRenderer implements SpectrumRenderer {
 		this.#static = reduce;
 		if (reduce) this.features.rest();
 		else this.features.reset();
+		this.#cost.cancel();
 		this.#dirty = true;
-		this.draw();
+		this.#paint();
 	};
 
 	#applySize() {
@@ -106,7 +111,8 @@ export class Canvas2DRingRenderer implements SpectrumRenderer {
 		this.#dpr = dpr;
 		this.#applySize();
 		this.#dirty = true;
-		this.draw();
+		// A resize clears the canvas, so repaint now rather than leave it blank.
+		this.#paint();
 	}
 
 	pushFrame(frame: ArrayLike<number>): void {
@@ -136,9 +142,24 @@ export class Canvas2DRingRenderer implements SpectrumRenderer {
 		ctx.stroke();
 	}
 
+	/**
+	 * The per-animation-frame entry point. It first settles the previous frame's cost into
+	 * the budget, and when that changes the scale it resizes before painting, so a scale
+	 * step never leaves a cleared (blank) canvas on screen.
+	 */
 	draw(): void {
-		if (!this.#dirty || this.#destroyed) return;
+		if (this.#destroyed) return;
 		const start = this.#now();
+		if (!this.#static && this.#cost.settle(start)) {
+			this.#applySize();
+			this.#dirty = true;
+		}
+		if (this.#paint() && !this.#static) this.#cost.painted(start, this.#now());
+	}
+
+	/** Paint anything pending; true when it painted. Not timed for the budget. */
+	#paint(): boolean {
+		if (!this.#dirty || this.#destroyed) return false;
 		const ctx = this.#ctx;
 		const { width, height } = ctx.canvas;
 		const features = this.features;
@@ -158,10 +179,7 @@ export class Canvas2DRingRenderer implements SpectrumRenderer {
 		this.#ring(features.levels, cx, cy, base, reach);
 		this.#draws += 1;
 		this.#dirty = false;
-		if (!this.#static && this.#budget.record(this.#now() - start)) {
-			this.#applySize();
-			this.#dirty = true;
-		}
+		return true;
 	}
 
 	clear(): void {
@@ -169,7 +187,7 @@ export class Canvas2DRingRenderer implements SpectrumRenderer {
 		if (this.#static) this.features.rest();
 		else this.features.reset();
 		this.#dirty = true;
-		this.draw();
+		this.#paint();
 	}
 
 	destroy(): void {

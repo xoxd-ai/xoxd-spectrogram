@@ -3,14 +3,15 @@
  * vertex array, one 256×1 palette texture and a handful of uniforms. Per draw it uploads
  * two preallocated Float32Arrays and three scalars and issues one three-vertex draw, so a
  * frame allocates nothing. DPR-aware, recovers from context loss, paints a single static
- * frame under reduced motion, and steps its backing store down when draws run over the
- * frame-time budget.
+ * frame under reduced motion, and steps its backing store down when frames run over the
+ * frame-time budget. GPU work runs after `draw()` returns, so the budget is fed each
+ * frame's interval as well as its CPU time (see `PaintCost`).
  */
-import { FrameBudget } from './budget.js';
+import { FrameBudget, PaintCost } from './budget.js';
 import { backingSize, defaultNow, motionQuery, paletteTable } from './common.js';
 import { BandFeatures } from './features.js';
 import { createRingResources, deleteRingResources, releaseContext, type RingResources } from './gl.js';
-import type { MotionQuery, RendererStats, RingRendererOptions, SpectrumRenderer } from './types.js';
+import type { MotionQuery, RendererStats, RingRenderer, RingRendererOptions } from './types.js';
 
 /** The canvas surface the renderer listens on (HTMLCanvasElement or OffscreenCanvas). */
 interface GLCanvas {
@@ -20,7 +21,7 @@ interface GLCanvas {
 	removeEventListener?(type: string, listener: (event: Event) => void): void;
 }
 
-export class WebGL2RingRenderer implements SpectrumRenderer {
+export class WebGL2RingRenderer implements RingRenderer {
 	readonly kind = 'webgl2';
 	readonly bins: number;
 	readonly features: BandFeatures;
@@ -28,6 +29,7 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 	readonly #canvas: GLCanvas;
 	readonly #table: Uint8Array;
 	readonly #budget: FrameBudget;
+	readonly #cost: PaintCost;
 	readonly #now: () => number;
 	readonly #maxDpr: number;
 	readonly #motion: MotionQuery;
@@ -49,6 +51,7 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 		this.features = new BandFeatures(options.bins, options.bands);
 		this.#table = paletteTable(options.palette);
 		this.#budget = new FrameBudget({ budgetMs: options.budgetMs });
+		this.#cost = new PaintCost(this.#budget);
 		this.#now = options.now ?? defaultNow;
 		this.#maxDpr = options.maxDpr ?? 2;
 		this.#motion = motionQuery(options.reducedMotion);
@@ -69,6 +72,7 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 			scale: this.#budget.scale,
 			staticFrame: this.#static,
 			lost: this.#lost,
+			failed: this.#failed,
 		};
 	}
 
@@ -77,6 +81,7 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 		event.preventDefault();
 		this.#lost = true;
 		this.#resources = null;
+		this.#cost.cancel();
 	};
 
 	readonly #onRestored = () => {
@@ -86,12 +91,13 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 			this.#resources = createRingResources(this.#gl, this.#table, this.features.bands);
 			this.#failed = false;
 		} catch {
+			// Reported as stats.failed: the host can swap in a fresh canvas (or Canvas2D).
 			this.#failed = true;
 			return;
 		}
 		this.#applySize();
 		this.#dirty = true;
-		this.draw();
+		this.#paint();
 	};
 
 	readonly #onMotion = () => {
@@ -100,8 +106,9 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 		this.#static = reduce;
 		if (reduce) this.features.rest();
 		else this.features.reset();
+		this.#cost.cancel();
 		this.#dirty = true;
-		this.draw();
+		this.#paint();
 	};
 
 	#applySize() {
@@ -111,7 +118,9 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 			canvas.width = size.width;
 			canvas.height = size.height;
 		}
-		if (!this.#lost) this.#gl.viewport(0, 0, size.width, size.height);
+		// The browser may clamp an oversized backing store (the max renderbuffer size), so
+		// the viewport and u_resolution follow the drawing buffer, not the requested size.
+		if (!this.#lost) this.#gl.viewport(0, 0, this.#gl.drawingBufferWidth, this.#gl.drawingBufferHeight);
 	}
 
 	resize(cssWidth: number, cssHeight: number, dpr: number): void {
@@ -122,7 +131,7 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 		this.#applySize();
 		this.#dirty = true;
 		// A resize clears the drawing buffer, so repaint now rather than leave it blank.
-		this.draw();
+		this.#paint();
 	}
 
 	pushFrame(frame: ArrayLike<number>): void {
@@ -131,19 +140,34 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 		this.#dirty = true;
 	}
 
+	/**
+	 * The per-animation-frame entry point. It first settles the previous frame's cost into
+	 * the budget, and when that changes the scale it resizes before painting, so a scale
+	 * step never leaves a cleared (blank) buffer on screen.
+	 */
 	draw(): void {
-		const resources = this.#resources;
-		if (!this.#dirty || !resources || this.#lost || this.#failed || this.#destroyed) return;
-		const gl = this.#gl;
-		if (gl.isContextLost()) return;
+		if (this.#destroyed) return;
 		const start = this.#now();
+		if (!this.#static && this.#cost.settle(start)) {
+			this.#applySize();
+			this.#dirty = true;
+		}
+		if (this.#paint() && !this.#static) this.#cost.painted(start, this.#now());
+	}
+
+	/** Paint anything pending; true when a draw call went out. Not timed for the budget. */
+	#paint(): boolean {
+		const resources = this.#resources;
+		if (!this.#dirty || !resources || this.#lost || this.#failed || this.#destroyed) return false;
+		const gl = this.#gl;
+		if (gl.isContextLost()) return false;
 		const { uniforms } = resources;
 		const features = this.features;
 		gl.useProgram(resources.program);
 		gl.bindVertexArray(resources.vao);
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D, resources.palette);
-		gl.uniform2f(uniforms.u_resolution, this.#canvas.width, this.#canvas.height);
+		gl.uniform2f(uniforms.u_resolution, gl.drawingBufferWidth, gl.drawingBufferHeight);
 		gl.uniform1fv(uniforms.u_bands, features.levels);
 		gl.uniform1fv(uniforms.u_peaks, features.peaks);
 		gl.uniform1f(uniforms.u_flux, features.flux);
@@ -153,10 +177,7 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 		// The static frame stays until something changes it; an animated one stays dirty
 		// only while frames arrive.
 		this.#dirty = false;
-		if (!this.#static && this.#budget.record(this.#now() - start)) {
-			this.#applySize();
-			this.#dirty = true;
-		}
+		return true;
 	}
 
 	clear(): void {
@@ -164,7 +185,7 @@ export class WebGL2RingRenderer implements SpectrumRenderer {
 		if (this.#static) this.features.rest();
 		else this.features.reset();
 		this.#dirty = true;
-		this.draw();
+		this.#paint();
 	}
 
 	destroy(): void {

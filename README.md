@@ -40,20 +40,26 @@ Peers the consumer provides from its own lockfile, pinned exactly:
 
     const renderer = createSpectrumRenderer(canvas, { bins: cfg.nMels, palette: 'xoxd' });
     renderer.resize(cssWidth, cssHeight, devicePixelRatio);
-    // per worker batch:     for (const frame of result.pcen) renderer.pushFrame(frame);
-    // per animation frame:  renderer.draw();
+    // per worker batch, requested with { samples, withPcen: true } (pcen is absent otherwise):
+    //   for (const frame of result.pcen ?? []) renderer.pushFrame(frame);
+    // per animation frame (requestAnimationFrame), while animating:  renderer.draw();
 
-- `SpectrumRenderer` is `{ kind, resize, pushFrame, draw, clear, destroy }`. `draw` is
-  cheap when nothing changed; call it at most once per animation frame.
+- `SpectrumRenderer` is `{ kind, resize, pushFrame, draw, clear, destroy }`. The
+  factories return a `RingRenderer`: that seam plus a live `stats` (`RendererStats`).
+  `draw` is cheap when nothing changed. Call it once per animation frame from
+  `requestAnimationFrame` while animating, and stop calling it when paused; the
+  frame-time budget reads the interval between calls.
 - `createSpectrumRenderer` probes WebGL2 on a throwaway canvas first (hardware context
   with `failIfMajorPerformanceCaveat`, then a compile and link of the ring program), so
   a refused or broken WebGL2 leaves the host's canvas free for the Canvas2D ring.
-  `createWebGL2RingRenderer` returns null instead of falling back, for hosts that keep
-  their own default renderer. Probe with `webgl2Supported()` before calling it: once the
-  host canvas has given a WebGL2 context, a construction failure (null, with the context
-  released) leaves that canvas unable to give a 2D one, so the host's fallback needs a
-  fresh canvas or a non-canvas fallback. `RENDER_API_VERSION` (1) is there for
-  capability checks.
+  `webgl2Supported()` memoises only a success; a failed probe is retried on the next
+  call. One case still returns null although Canvas2D exists: the probe passes but the
+  WebGL2 renderer cannot be built on the host's canvas (the context lost, or the GPU
+  process gone, in between). That canvas is then bound to WebGL2 and cannot give a 2D
+  context, so on null bring a fresh canvas (`createCanvas2DRingRenderer` on it) or a
+  non-canvas fallback. `createWebGL2RingRenderer` returns null instead of falling back,
+  for hosts that keep their own default renderer, with the same caveat for its canvas.
+  `RENDER_API_VERSION` (1) is there for capability checks.
 - `destroy()` deletes the GL objects and releases the context (`WEBGL_lose_context`), so
   remounts do not pile up live contexts; bring a fresh canvas to a new renderer.
 - `BandFeatures` folds each frame into ring bands (at most `MAX_BANDS`, 64), a
@@ -65,10 +71,18 @@ Peers the consumer provides from its own lockfile, pinned exactly:
   followed live. While it holds, the renderer paints one static resting frame and
   ignores pushed frames.
 - WebGL2 context loss is handled (`preventDefault`, then a full rebuild on
-  `webglcontextrestored`). The device pixel ratio is capped by `maxDpr` (2).
-- Frame-time budget: each draw's CPU cost feeds an average; sustained draws over
-  `budgetMs` (4 ms) step the backing store down to 0.75 and 0.5 of full size, and a
-  long calm steps it back up. `renderer.stats` reports it.
+  `webglcontextrestored`). If the rebuild fails, `stats.failed` turns true and the
+  renderer paints nothing more; destroy it and bring a fresh canvas. The device pixel
+  ratio is capped by `maxDpr` (2), and the viewport follows the drawing buffer the
+  browser actually gave (it clamps oversized backing stores).
+- Frame-time budget: GPU work runs after `draw()` returns, so a frame's cost is the
+  larger of its paint's CPU time and how late the next `draw()` call came: the interval
+  minus the fastest interval seen, once it passes 1.5 times that. Sustained averages
+  over `budgetMs` (4 ms) step the backing store down to 0.75 and 0.5 of full size, and
+  a long calm steps it back up. The resize happens at the start of a draw, before it
+  paints. Limits: a device that is fill-rate bound at a steady rate from its very first
+  frame looks like a slower display and is not stepped down, and late frames caused by
+  other work on the page count too. `renderer.stats` reports it.
 
 ## Stack (RU1, RU13/RU13b)
 

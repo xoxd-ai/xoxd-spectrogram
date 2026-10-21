@@ -76,6 +76,8 @@ export class FakeGL {
 	lost = false;
 	failCompile = false;
 	failLink = false;
+	/** The largest drawing buffer side this fake gives (a browser clamps above its max). */
+	maxDrawingBuffer = Infinity;
 	next = 0;
 	loseExtension = { loseContext: () => this.calls.push({ name: 'loseContext', args: [] }) };
 
@@ -116,6 +118,14 @@ export class FakeGL {
 
 	isContextLost() {
 		return this.lost;
+	}
+
+	get drawingBufferWidth() {
+		return Math.min(this.canvas.width, this.maxDrawingBuffer);
+	}
+
+	get drawingBufferHeight() {
+		return Math.min(this.canvas.height, this.maxDrawingBuffer);
 	}
 
 	getExtension(name: string) {
