@@ -83,8 +83,15 @@ export class FrameBudget {
 /** Intervals outside this window are not frame-to-frame (a burst, a pause, a hidden tab). */
 const MIN_FRAME_MS = 4;
 const MAX_FRAME_MS = 250;
-/** A frame counts as late once its interval passes this multiple of the fastest one seen. */
+/** A frame counts as late once its interval passes this multiple of the recent fastest one. */
 const LATE_FACTOR = 1.5;
+/**
+ * In-window intervals the refresh estimate looks back over. Longer than the budget's
+ * default step-down window (30), so lateness against a known refresh still steps the
+ * store down; short enough (2 to 4 s) that a lasting rate change is learnt as the new
+ * refresh rather than read as permanent lateness.
+ */
+const REFRESH_WINDOW = 120;
 
 /**
  * What a painted frame cost, for the budget. GPU work (WebGL2 draws, and Chromium's
@@ -92,23 +99,31 @@ const LATE_FACTOR = 1.5;
  * paint alone misses a fill-rate-bound device. The renderer is drawn once per animation
  * frame, so the interval from one painted `draw()` to the next `draw()` call is the frame
  * interval, and a GPU that cannot keep up shows as late frames. The cost recorded is the
- * larger of the paint's CPU time and the lateness: the interval minus the fastest
- * interval seen (the display's refresh), counted only once the interval passes 1.5 times
- * that, so scheduling jitter does not count. A device that is fill-rate bound from its
- * very first frame at a steady rate looks like a slower display and is not stepped down.
- * Lateness from other main-thread work on the page counts too.
+ * larger of the paint's CPU time and the lateness: the interval minus the refresh
+ * estimate, counted only once the interval passes 1.5 times that, so scheduling jitter
+ * does not count. The refresh estimate is the fastest of the last 120 in-window
+ * intervals, so it follows a lasting rate change (a 30 fps power-saving cap, a variable
+ * refresh display dropping from 120 to 60 Hz): such a change steps the store down for a
+ * few seconds, then reads as the new refresh and the budget recovers. The cost of that:
+ * a device still fill-rate bound after it has stepped down also comes to read as a
+ * slower display once its slow frames fill the window, and so does a device that is
+ * fill-rate bound at a steady rate from its very first frame. Lateness from other
+ * main-thread work on the page counts too. Nothing here allocates per frame.
  */
 export class PaintCost {
 	readonly #budget: FrameBudget;
 	#paintedAt = -1;
 	#cpu = 0;
 	#refresh = Infinity;
+	readonly #intervals = new Float64Array(REFRESH_WINDOW);
+	#next = 0;
+	#filled = 0;
 
 	constructor(budget: FrameBudget) {
 		this.#budget = budget;
 	}
 
-	/** The fastest frame interval seen so far, in ms (Infinity before two painted frames). */
+	/** The fastest of the recent frame intervals, in ms (Infinity before two painted frames). */
 	get refreshMs(): number {
 		return this.#refresh;
 	}
@@ -123,10 +138,21 @@ export class PaintCost {
 		this.#paintedAt = -1;
 		let late = 0;
 		if (interval >= MIN_FRAME_MS && interval <= MAX_FRAME_MS) {
-			if (interval < this.#refresh) this.#refresh = interval;
+			this.#refresh = this.#remember(interval);
 			if (interval > this.#refresh * LATE_FACTOR) late = interval - this.#refresh;
 		}
 		return this.#budget.record(Math.max(this.#cpu, late));
+	}
+
+	/** Add an interval to the ring; the fastest interval it now holds. */
+	#remember(interval: number): number {
+		this.#intervals[this.#next] = interval;
+		this.#next = (this.#next + 1) % REFRESH_WINDOW;
+		if (this.#filled < REFRESH_WINDOW) this.#filled += 1;
+		let fastest = Infinity;
+		for (let index = 0; index < this.#filled; index += 1)
+			if (this.#intervals[index] < fastest) fastest = this.#intervals[index];
+		return fastest;
 	}
 
 	/** A per-frame paint ran from `start` to `end` (ms on the renderer's clock). */

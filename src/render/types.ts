@@ -2,7 +2,9 @@ import type { PaletteName } from '../core/palette.js';
 
 /**
  * The renderer seam (1.1.0). A consumer's loop pushes PCEN (or mel) frames and calls
- * `draw` at most once per animation frame; the renderer owns the canvas backing store.
+ * `draw` once on every animation frame while animating (not only on frames where new
+ * data arrived), and stops calling it when paused; the renderer owns the canvas backing
+ * store.
  * Structurally the same as the seam roachbait.band's player codes against (RB-028), so
  * a renderer from this module drops in without an adapter.
  */
@@ -12,7 +14,13 @@ export interface SpectrumRenderer {
 	resize(cssWidth: number, cssHeight: number, dpr: number): void;
 	/** Fold one frame (`bins` values, newest last) into the picture. */
 	pushFrame(frame: ArrayLike<number>): void;
-	/** Paint anything pending. Called at most once per animation frame; cheap when idle. */
+	/**
+	 * Paint anything pending; cheap when idle. Call it once on every animation frame
+	 * (`requestAnimationFrame`) while animating, including frames with nothing new pushed,
+	 * and stop calling it when paused. The frame-time budget reads the interval between
+	 * calls as the frame interval, so a host that draws only when a worker batch lands
+	 * would have its gaps read as late frames and its backing store stepped down.
+	 */
 	draw(): void;
 	/** Back to the resting picture (track change, seek). */
 	clear(): void;

@@ -17,8 +17,11 @@ shape or behaviour; `/core`, `/worker` and the root export exactly what 1.0.1 di
   the drawing buffer the browser gave, a reduced-motion static frame, and a frame-time
   budget that steps the backing store down (1, 0.75, 0.5). A frame's cost for the
   budget is the larger of its paint's CPU time and how late the next animation frame
-  came, since GPU work runs after `draw()` returns. A scale step resizes at the start
-  of a draw, before it paints.
+  came, since GPU work runs after `draw()` returns; "late" is measured against the
+  fastest of the last 120 frame intervals, so a lasting rate change (a 30 fps
+  power-saving cap, a 120 to 60 Hz drop) is learnt as the new refresh and the budget
+  recovers. A scale step resizes at the start of a draw, before it paints. `draw()` is
+  called on every animation frame while animating (see the seam's JSDoc).
 - `Canvas2DRingRenderer`: the same ring on Canvas2D, the fallback where WebGL2 is
   absent or refused.
 - `createSpectrumRenderer`, `createWebGL2RingRenderer`, `createCanvas2DRingRenderer`

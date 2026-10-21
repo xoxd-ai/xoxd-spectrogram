@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as core from '../../src/core/index.js';
 import * as render from '../../src/render/index.js';
 import { Canvas2DRingRenderer, type RingCanvas2D } from '../../src/render/canvas2d.js';
@@ -221,6 +221,42 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 		expect(renderer.stats.scale).toBe(1);
 	});
 
+	it('a lasting rate change (60 Hz, then a 30 fps cap) is learnt as the new refresh and recovers', () => {
+		// Each paint costs 0.3 ms of CPU, so only the interval can read as over budget.
+		const clock = { t: 0 };
+		let paintStart = -1;
+		const { renderer } = setup({
+			now: () => {
+				// draw() reads the clock at start and end of a paint: 0.3 ms apart.
+				if (paintStart < 0) {
+					paintStart = clock.t;
+					return clock.t;
+				}
+				paintStart = -1;
+				return clock.t + 0.3;
+			},
+		});
+		renderer.resize(400, 200, 1);
+		const frame = new Float64Array(8).fill(0.5);
+		const run = (frames: number, interval: number) => {
+			for (let index = 0; index < frames; index += 1) {
+				clock.t += interval;
+				paintStart = -1;
+				renderer.pushFrame(frame);
+				renderer.draw();
+			}
+		};
+		run(600, 16.67);
+		expect(renderer.stats.scale).toBe(1);
+		run(900, 33.33);
+		expect(renderer.stats.scale).toBe(1);
+		expect(renderer.stats.drawMs).toBeLessThan(1);
+		// The same holds for a variable-refresh display dropping from 120 to 60 Hz.
+		run(600, 8.33);
+		run(900, 16.67);
+		expect(renderer.stats.scale).toBe(1);
+	});
+
 	it('viewport and u_resolution follow the drawing buffer when the browser clamps it', () => {
 		const { canvas, gl, renderer } = setup();
 		gl.maxDrawingBuffer = 4096;
@@ -439,6 +475,39 @@ describe('renderer selection (1.1.0)', () => {
 		expect(webgl2Supported(() => null)).toBe(false);
 		// Node has neither document nor OffscreenCanvas.
 		expect(webgl2Supported()).toBe(false);
+	});
+
+	it('webgl2Supported memoises a default-probe success and retries a failure', async () => {
+		vi.resetModules();
+		const fresh = await import('../../src/render/create.js');
+		let working = false;
+		const createElement = vi.fn(() => {
+			const canvas = new FakeCanvas();
+			canvas.webgl2 = working;
+			return canvas;
+		});
+		vi.stubGlobal('document', { createElement });
+		try {
+			expect(fresh.webgl2Supported()).toBe(false);
+			expect(fresh.webgl2Supported()).toBe(false);
+			// A failure is not memoised: each call probes again.
+			expect(createElement).toHaveBeenCalledTimes(2);
+			working = true;
+			expect(fresh.webgl2Supported()).toBe(true);
+			expect(createElement).toHaveBeenCalledTimes(3);
+			// A success is: no further throwaway canvases.
+			working = false;
+			expect(fresh.webgl2Supported()).toBe(true);
+			expect(fresh.webgl2Supported()).toBe(true);
+			expect(createElement).toHaveBeenCalledTimes(3);
+			// An injected probe bypasses the memo.
+			const none = new FakeCanvas();
+			none.webgl2 = false;
+			expect(fresh.webgl2Supported(() => none as unknown as ContextSource)).toBe(false);
+		} finally {
+			vi.unstubAllGlobals();
+			vi.resetModules();
+		}
 	});
 
 	it('ships on its own @xoxd/spectrogram/render subpath, not through /core or the root', () => {
