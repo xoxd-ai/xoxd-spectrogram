@@ -41,6 +41,11 @@ await esbuild.build({
 	format: 'esm',
 	platform: 'browser',
 	target: 'es2022',
+	// Minified (1.1.0): besides size, this drops the bundle's module-path comments and
+	// __commonJS keys (`node_modules/fft.js/lib/fft.js`), which consumers' leak scans
+	// flag. fft.js carries no legal comment of its own; NOTICE in //:pkg keeps its MIT
+	// attribution, and any legal comment that does appear stays inline.
+	minify: true,
 	legalComments: 'inline',
 	// Bazel stages inputs as symlinks into the execroot; without this the bundle's
 	// source-path comments name ../../execroot/_main/bazel-out/... paths.
