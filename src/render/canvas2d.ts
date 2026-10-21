@@ -6,7 +6,7 @@
  * so the frame-time budget is fed each frame's interval as well as its CPU time.
  */
 import { FrameBudget, PaintCost } from './budget.js';
-import { backingSize, defaultNow, motionQuery, paletteCss, paletteTable } from './common.js';
+import { backingSize, defaultNow, frameTime, motionQuery, paletteCss, paletteTable } from './common.js';
 import { BandFeatures } from './features.js';
 import type { MotionQuery, RendererStats, RingRenderer, RingRendererOptions } from './types.js';
 
@@ -145,16 +145,19 @@ export class Canvas2DRingRenderer implements RingRenderer {
 	/**
 	 * The per-animation-frame entry point. It first settles the previous frame's cost into
 	 * the budget, and when that changes the scale it resizes before painting, so a scale
-	 * step never leaves a cleared (blank) canvas on screen.
+	 * step never leaves a cleared (blank) canvas on screen. `time` is the optional
+	 * `requestAnimationFrame` timestamp; when given, frame intervals are measured from it
+	 * rather than from the clock at the start of the draw (see `SpectrumRenderer.draw`).
 	 */
-	draw(): void {
+	draw(time?: number): void {
 		if (this.#destroyed) return;
 		const start = this.#now();
-		if (!this.#static && this.#cost.settle(start)) {
+		const at = frameTime(time, start);
+		if (!this.#static && this.#cost.settle(at)) {
 			this.#applySize();
 			this.#dirty = true;
 		}
-		if (this.#paint() && !this.#static) this.#cost.painted(start, this.#now());
+		if (this.#paint() && !this.#static) this.#cost.painted(start, this.#now(), at);
 	}
 
 	/** Paint anything pending; true when it painted. Not timed for the budget. */

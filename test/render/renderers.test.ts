@@ -257,6 +257,86 @@ describe('WebGL2 ring renderer (1.1.0)', () => {
 		expect(renderer.stats.scale).toBe(1);
 	});
 
+	it('one late-starting draw does not become the refresh: 60 Hz with a 7 ms-late draw every 2 s holds scale 1', () => {
+		// No rAF timestamp: the clock is read at draw start, which runs 7 ms after its vsync
+		// once every 120 frames. That frame's interval is 23.67 ms and the next one 9.67 ms;
+		// the 9.67 ms interval must not stand as the refresh and make on-time frames late.
+		const clock = { t: 0 };
+		const { renderer } = setup({ now: () => clock.t });
+		renderer.resize(400, 200, 1);
+		const frame = new Float64Array(8).fill(0.5);
+		for (let index = 0; index < 1800; index += 1) {
+			clock.t = index * (1000 / 60) + (index % 120 === 60 ? 7 : 0);
+			renderer.pushFrame(frame);
+			renderer.draw();
+			expect(renderer.stats.scale).toBe(1);
+		}
+		expect(renderer.stats.drawMs).toBe(0);
+	});
+
+	it('draw(time) measures intervals from the rAF timestamp, not from the clock at draw start', () => {
+		const vsync = 1000 / 60;
+		const frame = new Float64Array(8).fill(0.5);
+		// Draw starts wander 0 to 9 ms after vsync; the timestamps are exact: never late.
+		const jitter = { t: 0 };
+		const { renderer: steady } = setup({ now: () => jitter.t });
+		steady.resize(400, 200, 1);
+		for (let index = 0; index < 1200; index += 1) {
+			jitter.t = index * vsync + ((index * 7) % 10);
+			steady.pushFrame(frame);
+			steady.draw(index * vsync);
+			expect(steady.stats.scale).toBe(1);
+		}
+		// The clock never moves (an interval of 0 to it); the timestamps show every frame
+		// taking two refreshes, so the GPU-bound frames still step the store down.
+		const frozen = setup({ now: () => 0 });
+		frozen.renderer.resize(400, 200, 1);
+		let time = 0;
+		for (let index = 0; index < 200; index += 1) {
+			time += vsync;
+			frozen.renderer.pushFrame(frame);
+			frozen.renderer.draw(time);
+		}
+		expect(frozen.renderer.stats.scale).toBe(1);
+		for (let index = 0; index < 40; index += 1) {
+			time += 2 * vsync;
+			frozen.renderer.pushFrame(frame);
+			frozen.renderer.draw(time);
+		}
+		expect(frozen.renderer.stats.scale).toBe(0.75);
+		expect([frozen.canvas.width, frozen.canvas.height]).toEqual([300, 150]);
+	});
+
+	it('a learnt rate change returns the store to full size at once, and a GPU-bound burst after it still steps down', () => {
+		const clock = { t: 0 };
+		const { canvas, renderer } = setup({ now: () => clock.t });
+		renderer.resize(400, 200, 1);
+		const frame = new Float64Array(8).fill(0.5);
+		const scales: number[] = [];
+		const run = (frames: number, interval: number) => {
+			for (let index = 0; index < frames; index += 1) {
+				clock.t += interval;
+				renderer.pushFrame(frame);
+				renderer.draw();
+				scales.push(renderer.stats.scale);
+			}
+		};
+		run(600, 16.67);
+		scales.length = 0;
+		// A 30 fps cap: read as lateness (stepping down) until it is learnt, about 120
+		// frames in, and then back to full size in the same draw, not 480+ calm frames later.
+		run(130, 33.33);
+		expect(Math.min(...scales)).toBeLessThan(1);
+		expect(renderer.stats.scale).toBe(1);
+		expect([canvas.width, canvas.height]).toEqual([400, 200]);
+		scales.length = 0;
+		run(300, 33.33);
+		expect(Math.min(...scales)).toBe(1);
+		// Against the learnt 30 fps refresh, frames taking two of its refreshes step down.
+		run(40, 66.67);
+		expect(renderer.stats.scale).toBeLessThan(1);
+	});
+
 	it('viewport and u_resolution follow the drawing buffer when the browser clamps it', () => {
 		const { canvas, gl, renderer } = setup();
 		gl.maxDrawingBuffer = 4096;

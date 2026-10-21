@@ -20,8 +20,13 @@ export interface SpectrumRenderer {
 	 * and stop calling it when paused. The frame-time budget reads the interval between
 	 * calls as the frame interval, so a host that draws only when a worker batch lands
 	 * would have its gaps read as late frames and its backing store stepped down.
+	 * Pass the `requestAnimationFrame` timestamp as `time` (`requestAnimationFrame((t) =>
+	 * renderer.draw(t))`): frame intervals are then measured from the vsync-aligned
+	 * timestamp rather than from the clock when `draw` starts, so a draw that starts late
+	 * (another callback ran first) is not mistaken for a short or a late frame. Pass it on
+	 * every call or on none. Without it the renderer's clock (`now`) is used.
 	 */
-	draw(): void;
+	draw(time?: number): void;
 	/** Back to the resting picture (track change, seek). */
 	clear(): void;
 	destroy(): void;
@@ -72,7 +77,10 @@ export interface RingRendererOptions {
 	 * next animation frame came (see `PaintCost` in budget.ts), so GPU-bound frames count.
 	 */
 	budgetMs?: number;
-	/** Clock for the frame-time budget (default performance.now). */
+	/**
+	 * Clock for the frame-time budget (default performance.now): a paint's CPU time, and
+	 * the frame interval when `draw` is not given the rAF timestamp.
+	 */
 	now?: () => number;
 }
 

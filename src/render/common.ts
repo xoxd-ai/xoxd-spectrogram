@@ -40,3 +40,7 @@ export function motionQuery(option: boolean | MotionQuery | undefined): MotionQu
 }
 
 export const defaultNow = (): number => (typeof performance === 'undefined' ? Date.now() : performance.now());
+
+/** A draw's frame time: the host's rAF timestamp when it is a finite number, else `now`. */
+export const frameTime = (time: number | undefined, now: number): number =>
+	typeof time === 'number' && Number.isFinite(time) ? time : now;
