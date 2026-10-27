@@ -1,4 +1,5 @@
 # xoxd_spectrogram (TIN-5108). Bazel only (RU6).
+# No flywheel lane is enrolled: these runs are local, non-qualifying (TIN-5770 R471).
 #
 #   bazelisk build @xoxd_spectrogram//:pkg        the npm_package a consumer links as @xoxd/spectrogram
 #   bazelisk test  @xoxd_spectrogram//:test       core DSP against committed Ruby JSON, palettes, worker

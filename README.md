@@ -120,6 +120,9 @@ no devalue). See `patches/README.md`.
 
 ## Checks
 
+No flywheel lane is enrolled, so these checks are local, non-qualifying.
+`.bazelrc` ends the Bazel server after 120 idle seconds (TIN-5770 R470, R471).
+
     bazelisk build //:pkg
     bazelisk test  //...       # //:test (vitest) and //:typecheck (svelte-check --tsgo + canary)
     ruby packages/xoxd_spectrogram/scripts/ruby-fixtures.rb --check   # from the deck root
