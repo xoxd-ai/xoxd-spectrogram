@@ -4,6 +4,12 @@
 common --registry=https://raw.githubusercontent.com/xoxd-ai/bazel-registry/e5c8127b0d65d9a8b6ef6a7c39ba2e155639ae4d
 common --registry=https://bcr.bazel.build
 common --lockfile_mode=error
+# Bound the Bazel client server: it exits after 120 idle seconds
+# (TIN-5770 R470).
+startup --max_idle_secs=120
+# No flywheel lane is enrolled here, so a Bazel build or test is local,
+# non-qualifying, and never falls back silently from a remote (TIN-5770 R471).
+build --remote_local_fallback=false
 common --credential_helper=raw.githubusercontent.com=%workspace%/scripts/bazel/github-credential-helper.py
 common --credential_helper=api.github.com=%workspace%/scripts/bazel/github-credential-helper.py
 common --credential_helper=codeload.github.com=%workspace%/scripts/bazel/github-credential-helper.py
