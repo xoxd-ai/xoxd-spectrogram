@@ -33,6 +33,16 @@ Peers the consumer provides from its own lockfile, pinned exactly:
 `svelte` 5.57.2, `@skeletonlabs/skeleton-svelte` 5.0.1 and `fft.js` 4.0.4.
 `//:pkg` carries no npm store links of its own.
 
+## Install (pnpm git dependency)
+
+`dist/` is committed, so plain pnpm installs the package with no build step:
+
+    "@xoxd/spectrogram": "github:xoxd-ai/xoxd-spectrogram#<commit>"
+
+The same peers apply. After a change under `src/`, rebuild with
+`pnpm install --frozen-lockfile && node scripts/bazel/build-dist.mjs dist` and
+commit `dist/` with it.
+
 ## Renderers (1.1.0)
 
     import { createSpectrumRenderer, webgl2Supported } from '@xoxd/spectrogram/render';
